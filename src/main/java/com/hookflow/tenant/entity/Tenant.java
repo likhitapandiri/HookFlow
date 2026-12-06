@@ -59,4 +59,16 @@ public class Tenant {
     public Instant getCreatedAt() {
         return createdAt;
     }
+
+    public void activate() {
+        this.status = TenantStatus.ACTIVE;
+    }
+
+    public void deactivate() {
+        this.status = TenantStatus.INACTIVE;
+    }
+
+    public boolean isActive() {
+        return this.status == TenantStatus.ACTIVE;
+    }
 }
