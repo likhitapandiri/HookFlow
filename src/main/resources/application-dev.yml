@@ -18,6 +18,10 @@ spring:
       idle-timeout: 600000
       max-lifetime: 1800000
 
+hookflow:
+  encryption:
+    key: ${HOOKFLOW_ENCRYPTION_KEY}
+
 logging:
   level:
     root: INFO

@@ -1,4 +1,7 @@
+
 package com.hookflow.endpoint.entity;
 
-public class EndpointStatus {
+public enum EndpointStatus {
+    ACTIVE,
+    INACTIVE
 }
