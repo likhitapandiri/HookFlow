@@ -1,0 +1,81 @@
+
+package com.hookflow.event.entity;
+
+import tools.jackson.databind.JsonNode;
+import jakarta.persistence.*;
+
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
+
+import java.time.Instant;
+import java.util.UUID;
+
+@Entity
+@Table(name = "events")
+public class Event {
+
+    @Id
+    @Column(name = "id", nullable = false, updatable = false)
+    private UUID id;
+
+    @Column(name = "tenant_id", nullable = false, updatable = false)
+    private UUID tenantId;
+
+    @Column(name = "event_type", nullable = false, length = 120)
+    private String eventType;
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "payload", nullable = false, columnDefinition = "jsonb")
+    private JsonNode payload;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "status", nullable = false, length = 20)
+    private EventStatus status;
+
+    @Column(name = "created_at", nullable = false, updatable = false)
+    private Instant createdAt;
+
+    protected Event() {
+        // Required by JPA
+    }
+
+    public Event(
+            UUID id,
+            UUID tenantId,
+            String eventType,
+            JsonNode payload,
+            EventStatus status,
+            Instant createdAt
+    ) {
+        this.id = id;
+        this.tenantId = tenantId;
+        this.eventType = eventType;
+        this.payload = payload;
+        this.status = status;
+        this.createdAt = createdAt;
+    }
+
+    public UUID getId() {
+        return id;
+    }
+
+    public UUID getTenantId() {
+        return tenantId;
+    }
+
+    public String getEventType() {
+        return eventType;
+    }
+
+    public JsonNode getPayload() {
+        return payload;
+    }
+
+    public EventStatus getStatus() {
+        return status;
+    }
+
+    public Instant getCreatedAt() {
+        return createdAt;
+    }
+}

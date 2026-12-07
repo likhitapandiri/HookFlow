@@ -3,9 +3,16 @@ package com.hookflow.common.exception;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
+
+import org.springframework.http.converter.HttpMessageNotReadableException;
+
+import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+
+import java.util.stream.Collectors;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
@@ -14,6 +21,7 @@ public class GlobalExceptionHandler {
     public ProblemDetail handleBadRequest(
             IllegalArgumentException exception
     ) {
+
         return ProblemDetail.forStatusAndDetail(
                 HttpStatus.BAD_REQUEST,
                 exception.getMessage()
@@ -24,9 +32,45 @@ public class GlobalExceptionHandler {
     public ProblemDetail handleValidation(
             MethodArgumentNotValidException exception
     ) {
+
+        String errors = exception.getBindingResult()
+                .getFieldErrors()
+                .stream()
+                .map(error ->
+                        error.getField() + ": " +
+                                error.getDefaultMessage()
+                )
+                .distinct()
+                .collect(Collectors.joining("; "));
+
         return ProblemDetail.forStatusAndDetail(
                 HttpStatus.BAD_REQUEST,
-                "Request validation failed"
+                errors.isBlank()
+                        ? "Request validation failed"
+                        : errors
+        );
+    }
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ProblemDetail handleInvalidJson(
+            HttpMessageNotReadableException exception
+    ) {
+
+        return ProblemDetail.forStatusAndDetail(
+                HttpStatus.BAD_REQUEST,
+                "Invalid or malformed JSON request"
+        );
+    }
+
+    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+    public ProblemDetail handleUnsupportedMediaType(
+            HttpMediaTypeNotSupportedException exception
+    ) {
+
+        return ProblemDetail.forStatusAndDetail(
+                HttpStatus.UNSUPPORTED_MEDIA_TYPE,
+                "Unsupported content type. Use application/json"
         );
     }
 }
+

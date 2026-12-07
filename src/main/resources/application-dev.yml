@@ -27,3 +27,8 @@ logging:
     root: INFO
     com.hookflow: DEBUG
     org.flywaydb: INFO
+
+server:
+  tomcat:
+    max-http-form-post-size: 1MB
+    max-swallow-size: 1MB

@@ -51,4 +51,8 @@ public class EndpointSubscription {
     public String getEventType() {
         return eventType;
     }
+
+    public WebhookEndpoint getEndpoint() {
+        return endpoint;
+    }
 }

@@ -1,0 +1,96 @@
+
+package com.hookflow.delivery.service;
+
+import com.hookflow.common.time.TimeService;
+import com.hookflow.delivery.dto.ClaimedDelivery;
+import com.hookflow.delivery.entity.Delivery;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
+
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+
+@Service
+public class DeliveryClaimService {
+
+    @PersistenceContext
+    private EntityManager entityManager;
+
+    private final TimeService timeService;
+
+    public DeliveryClaimService(TimeService timeService) {
+        this.timeService = timeService;
+    }
+
+    @Transactional
+    public List<ClaimedDelivery> claimPendingDeliveries(
+            int batchSize
+    ) {
+
+        if (batchSize <= 0) {
+            throw new IllegalArgumentException(
+                    "Batch size must be greater than zero"
+            );
+        }
+
+        // Step 1: Select and lock pending delivery IDs.
+        List<?> rows = entityManager.createNativeQuery("""
+                SELECT id
+                FROM deliveries
+                WHERE status = 'PENDING'
+                ORDER BY created_at ASC, id ASC
+                LIMIT :batchSize
+                FOR UPDATE SKIP LOCKED
+                """)
+                .setParameter("batchSize", batchSize)
+                .getResultList();
+
+        List<UUID> deliveryIds = rows.stream()
+                .map(UUID.class::cast)
+                .toList();
+
+        if (deliveryIds.isEmpty()) {
+            return List.of();
+        }
+
+        // Step 2: Fetch the delivery and required relationships.
+        List<Delivery> deliveries = entityManager.createQuery("""
+                SELECT d
+                FROM Delivery d
+                JOIN FETCH d.event
+                JOIN FETCH d.endpoint
+                WHERE d.id IN :ids
+                ORDER BY d.createdAt ASC, d.id ASC
+                """, Delivery.class)
+                .setParameter("ids", deliveryIds)
+                .getResultList();
+
+        // Step 3: Mark all selected deliveries as PROCESSING.
+        Instant claimedAt = timeService.now();
+
+        deliveries.forEach(delivery ->
+                delivery.markProcessing(claimedAt)
+        );
+
+        // Step 4: Flush status changes before transaction commit.
+        entityManager.flush();
+
+        // Step 5: Return detached data, not JPA entities.
+        return deliveries.stream()
+                .map(delivery -> new ClaimedDelivery(
+                        delivery.getId(),
+                        delivery.getEvent().getId(),
+                        delivery.getEvent().getEventType(),
+                        delivery.getEvent().getPayload().deepCopy(),
+                        delivery.getEvent().getCreatedAt(),
+                        delivery.getEndpoint().getId(),
+                        delivery.getEndpoint().getUrl(),
+                        delivery.getEndpoint().getTimeoutMs()
+                ))
+                .toList();
+    }
+}
