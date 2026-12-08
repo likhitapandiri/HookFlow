@@ -8,6 +8,7 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -40,5 +41,20 @@ public interface DeliveryRepository
                 UUID id,
                 UUID tenantId
         );
+
+
+    @Query("""
+        SELECT d
+        FROM Delivery d
+        JOIN FETCH d.endpoint
+        WHERE d.event.id = :eventId
+          AND d.event.tenantId = :tenantId
+        ORDER BY d.createdAt ASC
+        """)
+    List<Delivery> findAllByEventIdAndTenantId(
+            @Param("eventId") UUID eventId,
+            @Param("tenantId") UUID tenantId
+    );
+
 
 }
