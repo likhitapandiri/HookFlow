@@ -77,7 +77,10 @@ public class DeliveryClaimService {
         );
 
         // Step 4: Flush status changes before transaction commit.
+        //sends the pending SQL updates to PostgreSQL before the transaction commits
+        //It does not commit the transaction itself. The row locks are still held at this point
         entityManager.flush();
+        //The Spring transaction interceptor commits after this method returns internally, but before the calling worker receives the result
 
         // Step 5: Return detached data, not JPA entities.
         return deliveries.stream()

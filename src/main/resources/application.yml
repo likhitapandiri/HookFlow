@@ -38,3 +38,11 @@ info:
     name: HookFlow
     description: Multi-tenant webhook orchestration platform
     version: 0.0.1
+
+hookflow:
+  delivery:
+    http:
+      connect-timeout: 3s
+    worker:
+      fixed-delay: 1000
+      batch-size: 10
