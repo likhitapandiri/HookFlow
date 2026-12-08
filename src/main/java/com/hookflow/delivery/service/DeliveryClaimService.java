@@ -38,15 +38,22 @@ public class DeliveryClaimService {
         }
 
         // Step 1: Select and lock pending delivery IDs.
+        Instant now = timeService.now();
+
         List<?> rows = entityManager.createNativeQuery("""
-                SELECT id
-                FROM deliveries
-                WHERE status = 'PENDING'
-                ORDER BY created_at ASC, id ASC
-                LIMIT :batchSize
-                FOR UPDATE SKIP LOCKED
-                """)
+        SELECT id
+        FROM deliveries
+        WHERE status = 'PENDING'
+          AND (
+              next_attempt_at IS NULL
+              OR next_attempt_at <= :now
+          )
+        ORDER BY created_at ASC, id ASC
+        LIMIT :batchSize
+        FOR UPDATE SKIP LOCKED
+        """)
                 .setParameter("batchSize", batchSize)
+                .setParameter("now", now)
                 .getResultList();
 
         List<UUID> deliveryIds = rows.stream()

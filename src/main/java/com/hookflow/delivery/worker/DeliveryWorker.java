@@ -1,36 +1,46 @@
 
 package com.hookflow.delivery.worker;
 
+import com.hookflow.delivery.dto.AttemptContext;
 import com.hookflow.delivery.dto.ClaimedDelivery;
 import com.hookflow.delivery.entity.Delivery;
 import com.hookflow.delivery.http.WebhookHttpClient;
 import com.hookflow.delivery.http.WebhookHttpResult;
+import com.hookflow.delivery.service.DeliveryAttemptService;
 import com.hookflow.delivery.service.DeliveryClaimService;
 import com.hookflow.delivery.service.DeliveryExecutionService;
-import com.hookflow.delivery.service.DeliveryResultService;
-
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
+import java.io.IOException;
 import java.util.List;
-import java.util.UUID;
 
 @Component
-@RequiredArgsConstructor
-@Slf4j
 public class DeliveryWorker {
 
     private final DeliveryClaimService deliveryClaimService;
+    private final DeliveryAttemptService deliveryAttemptService;
     private final DeliveryExecutionService deliveryExecutionService;
-    private final DeliveryResultService deliveryResultService;
     private final WebhookHttpClient webhookHttpClient;
 
-    @Value("${hookflow.delivery.worker.batch-size:10}")
-    private int batchSize;
+    private final int batchSize;
+
+    public DeliveryWorker(
+            DeliveryClaimService deliveryClaimService,
+            DeliveryAttemptService deliveryAttemptService,
+            DeliveryExecutionService deliveryExecutionService,
+            WebhookHttpClient webhookHttpClient,
+            @Value("${hookflow.delivery.worker.batch-size:10}")
+            int batchSize
+    ) {
+        this.deliveryClaimService = deliveryClaimService;
+        this.deliveryAttemptService = deliveryAttemptService;
+        this.deliveryExecutionService = deliveryExecutionService;
+        this.webhookHttpClient = webhookHttpClient;
+        this.batchSize = batchSize;
+    }
 
     @Scheduled(
             fixedDelayString =
@@ -38,78 +48,93 @@ public class DeliveryWorker {
     )
     public void processPendingDeliveries() {
 
-        List<ClaimedDelivery> claimedDeliveries =
+        List<ClaimedDelivery> deliveries =
                 deliveryClaimService.claimPendingDeliveries(batchSize);
 
-        for (ClaimedDelivery claimedDelivery : claimedDeliveries) {
-            processDelivery(claimedDelivery.deliveryId());
+        for (ClaimedDelivery claimedDelivery : deliveries) {
+
+            boolean shouldContinue = processDelivery(claimedDelivery);
+
+            if (!shouldContinue) {
+                break;
+            }
         }
     }
 
-    private void processDelivery(UUID deliveryId) {
+    private boolean processDelivery(ClaimedDelivery claimedDelivery) {
+
+        // Load Delivery with Event and WebhookEndpoint.
+        Delivery delivery =
+                deliveryExecutionService.loadClaimedDelivery(
+                        claimedDelivery.deliveryId()
+                );
+
+        // Create an attempt before making the HTTP request.
+        AttemptContext attempt =
+                deliveryAttemptService.startAttempt(
+                        delivery.getId()
+                );
+
+        WebhookHttpResult result;
 
         try {
-            Delivery delivery =
-                    deliveryExecutionService.loadClaimedDelivery(
-                            deliveryId
-                    );
 
-            WebhookHttpResult result = webhookHttpClient.send(
+            result = webhookHttpClient.send(
                     delivery.getEvent(),
                     delivery.getEndpoint()
             );
 
-            if (result.isSuccessful()) {
-
-                deliveryResultService.markDelivered(
-                        deliveryId,
-                        result.statusCode()
-                );
-
-                log.info(
-                        "Webhook delivery succeeded. deliveryId={}, status={}",
-                        deliveryId,
-                        result.statusCode()
-                );
-
-            } else {
-
-                deliveryResultService.markFailed(
-                        deliveryId,
-                        result.statusCode(),
-                        "Endpoint returned HTTP " + result.statusCode()
-                );
-
-                log.warn(
-                        "Webhook delivery failed. deliveryId={}, status={}",
-                        deliveryId,
-                        result.statusCode()
-                );
-            }
-
         } catch (InterruptedException exception) {
+
+            deliveryAttemptService.markFailed(
+                    delivery.getId(),
+                    attempt.attemptId(),
+                    null,
+                    null,
+                    "HTTP request interrupted"
+            );
 
             Thread.currentThread().interrupt();
 
-            log.warn(
-                    "Delivery worker interrupted. deliveryId={}",
-                    deliveryId
-            );
+            return false;
 
-        } catch (Exception exception) {
+        } catch (IOException exception) {
 
-            deliveryResultService.markFailed(
-                    deliveryId,
+            deliveryAttemptService.markFailed(
+                    delivery.getId(),
+                    attempt.attemptId(),
                     null,
-                    "HTTP delivery failed: "
+                    null,
+                    "HTTP request failed: "
                             + exception.getClass().getSimpleName()
             );
 
-            log.error(
-                    "Webhook delivery failed. deliveryId={}",
-                    deliveryId,
-                    exception
+            return true;
+        }
+
+        if (result.isSuccessful()) {
+
+            deliveryAttemptService.markSucceeded(
+                    delivery.getId(),
+                    attempt.attemptId(),
+                    result.statusCode(),
+                    null
+            );
+
+        } else {
+
+            deliveryAttemptService.markFailed(
+                    delivery.getId(),
+                    attempt.attemptId(),
+                    result.statusCode(),
+                    null,
+                    "Endpoint returned HTTP "
+                            + result.statusCode()
             );
         }
+
+        return true;
     }
 }
+
+

@@ -52,6 +52,18 @@ public class Delivery {
     @Column(name = "last_error", length = 2000)
     private String lastError;
 
+    @Column(name = "attempt_count", nullable = false)
+    private int attemptCount;
+
+    @Column(name = "max_attempts", nullable = false)
+    private int maxAttempts = 5;
+
+    @Column(name = "next_attempt_at")
+    private Instant nextAttemptAt;
+
+    @Column(name = "last_attempt_at")
+    private Instant lastAttemptAt;
+
     protected Delivery() {
         // Required by JPA
     }
@@ -70,8 +82,15 @@ public class Delivery {
     }
 
     public void markProcessing(Instant now) {
+        if (status != DeliveryStatus.PENDING) {
+            throw new IllegalStateException(
+                    "Only pending deliveries can be processed"
+            );
+        }
+
         this.status = DeliveryStatus.PROCESSING;
         this.claimedAt = now;
+        this.nextAttemptAt = null;
         this.lastError = null;
     }
 
@@ -79,10 +98,17 @@ public class Delivery {
             Integer responseStatus,
             Instant now
     ) {
+        if (status != DeliveryStatus.PROCESSING) {
+            throw new IllegalStateException(
+                    "Delivery must be PROCESSING before marking it delivered"
+            );
+        }
+
         this.status = DeliveryStatus.DELIVERED;
         this.responseStatus = responseStatus;
-        this.processedAt = now;
         this.lastError = null;
+        this.nextAttemptAt = null;
+        this.processedAt = now;
     }
 
     public void markFailed(
@@ -138,5 +164,76 @@ public class Delivery {
 
     public String getLastError() {
         return lastError;
+    }
+
+    public int beginAttempt(Instant now) {
+        if (status != DeliveryStatus.PROCESSING) {
+            throw new IllegalStateException(
+                    "Delivery must be PROCESSING before an attempt starts"
+            );
+        }
+
+        if (attemptCount >= maxAttempts) {
+            throw new IllegalStateException(
+                    "Maximum delivery attempts reached"
+            );
+        }
+
+        attemptCount++;
+        lastAttemptAt = now;
+
+        return attemptCount;
+    }
+
+    public void scheduleRetry(
+            Integer responseStatus,
+            String error,
+            Instant nextAttemptAt
+    ) {
+        if (status != DeliveryStatus.PROCESSING) {
+            throw new IllegalStateException(
+                    "Delivery must be PROCESSING before scheduling a retry"
+            );
+        }
+
+        this.status = DeliveryStatus.PENDING;
+        this.responseStatus = responseStatus;
+        this.lastError = truncate(error, 2000);
+        this.nextAttemptAt = nextAttemptAt;
+        this.processedAt = null;
+    }
+
+    public void markPermanentlyFailed(
+            Integer responseStatus,
+            String error,
+            Instant now
+    ) {
+        if (status != DeliveryStatus.PROCESSING) {
+            throw new IllegalStateException(
+                    "Delivery must be PROCESSING before marking it failed"
+            );
+        }
+
+        this.status = DeliveryStatus.FAILED;
+        this.responseStatus = responseStatus;
+        this.lastError = truncate(error, 2000);
+        this.nextAttemptAt = null;
+        this.processedAt = now;
+    }
+
+    public int getAttemptCount() {
+        return attemptCount;
+    }
+
+    public int getMaxAttempts() {
+        return maxAttempts;
+    }
+
+    public Instant getNextAttemptAt() {
+        return nextAttemptAt;
+    }
+
+    public Instant getLastAttemptAt() {
+        return lastAttemptAt;
     }
 }
