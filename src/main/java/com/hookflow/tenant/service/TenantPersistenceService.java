@@ -1,5 +1,6 @@
 package com.hookflow.tenant.service;
 
+import com.hookflow.common.exception.ResourceNotFoundException;
 import com.hookflow.tenant.entity.Tenant;
 import com.hookflow.tenant.repository.TenantRepository;
 import com.hookflow.common.time.TimeService;
@@ -40,7 +41,7 @@ public class TenantPersistenceService {
 
         return tenantRepository.findById(id)
                 .orElseThrow(() ->
-                        new IllegalArgumentException("Tenant not found")
+                        new ResourceNotFoundException("Tenant not found")
                 );
     }
 

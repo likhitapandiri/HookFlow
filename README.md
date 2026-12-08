@@ -279,9 +279,9 @@ A mock webhook receiver will simulate:
 
 ## 11. Implementation Roadmap
 
-- [ ] Phase 0 — System design and architecture.
-- [ ] Phase 1 — Foundation and tenant management.
-- [ ] Phase 2 — Event publishing and basic delivery.
+- [x] Phase 0 — System design and architecture.
+- [x] Phase 1 — Foundation and tenant management.
+- [x] Phase 2 — Event publishing and basic delivery.
 - [ ] Phase 3 — Transactional outbox and Kafka.
 - [ ] Phase 4 — Idempotency and duplicate protection.
 - [ ] Phase 5 — Retry, dead-letter and replay.

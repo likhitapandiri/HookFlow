@@ -1,6 +1,7 @@
 
 package com.hookflow.endpoint.service;
 
+import com.hookflow.common.exception.ResourceNotFoundException;
 import com.hookflow.common.time.TimeService;
 import com.hookflow.endpoint.dto.*;
 import com.hookflow.endpoint.entity.*;
@@ -48,7 +49,7 @@ public class WebhookEndpointService {
     ) {
         Tenant tenant = tenantRepository.findById(tenantId)
                 .orElseThrow(() ->
-                        new IllegalArgumentException("Tenant not found")
+                        new ResourceNotFoundException("Tenant not found")
                 );
 
         String signingSecret = secretGenerator.generate();
@@ -196,7 +197,7 @@ public class WebhookEndpointService {
         return endpointRepository
                 .findByIdAndTenant_Id(endpointId, tenantId)
                 .orElseThrow(() ->
-                        new IllegalArgumentException("Endpoint not found")
+                        new ResourceNotFoundException("Endpoint not found")
                 );
     }
 

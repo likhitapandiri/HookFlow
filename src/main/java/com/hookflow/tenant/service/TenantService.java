@@ -1,6 +1,7 @@
 
 package com.hookflow.tenant.service;
 
+import com.hookflow.common.exception.ResourceNotFoundException;
 import com.hookflow.tenant.entity.Tenant;
 import com.hookflow.tenant.repository.TenantRepository;
 
@@ -22,7 +23,7 @@ public class TenantService {
     public Tenant getTenant(UUID tenantId) {
         return tenantRepository.findById(tenantId)
                 .orElseThrow(() ->
-                        new IllegalArgumentException("Tenant not found")
+                        new ResourceNotFoundException("Tenant not found")
                 );
     }
 
@@ -30,7 +31,7 @@ public class TenantService {
     public void deactivate(UUID tenantId) {
         Tenant tenant = tenantRepository.findById(tenantId)
                 .orElseThrow(() ->
-                        new IllegalArgumentException("Tenant not found")
+                        new ResourceNotFoundException("Tenant not found")
                 );
 
         tenant.deactivate();
@@ -40,7 +41,7 @@ public class TenantService {
     public void activate(UUID tenantId) {
         Tenant tenant = tenantRepository.findById(tenantId)
                 .orElseThrow(() ->
-                        new IllegalArgumentException("Tenant not found")
+                        new ResourceNotFoundException("Tenant not found")
                 );
 
         tenant.activate();

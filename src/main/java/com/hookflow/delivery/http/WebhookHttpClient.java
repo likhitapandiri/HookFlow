@@ -1,26 +1,28 @@
-
 package com.hookflow.delivery.http;
 
 import com.hookflow.endpoint.entity.WebhookEndpoint;
 import com.hookflow.event.entity.Event;
 
 import tools.jackson.databind.ObjectMapper;
-import tools.jackson.core.JacksonException;
 
 import lombok.RequiredArgsConstructor;
 
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 
 @Component
 @RequiredArgsConstructor
 public class WebhookHttpClient {
+
+    private static final int MAX_RESPONSE_BODY_BYTES = 4000;
 
     private final HttpClient webhookJavaHttpClient;
     private final ObjectMapper objectMapper;
@@ -55,12 +57,27 @@ public class WebhookHttpClient {
                 .POST(HttpRequest.BodyPublishers.ofString(jsonBody))
                 .build();
 
-        HttpResponse<Void> response = webhookJavaHttpClient.send(
+        HttpResponse<InputStream> response = webhookJavaHttpClient.send(
                 request,
-                HttpResponse.BodyHandlers.discarding()
+                HttpResponse.BodyHandlers.ofInputStream()
         );
 
-        return new WebhookHttpResult(response.statusCode());
+        String responseBody = readBoundedBody(response.body());
+
+        return new WebhookHttpResult(response.statusCode(), responseBody);
+    }
+
+    private String readBoundedBody(InputStream bodyStream) throws IOException {
+        if (bodyStream == null) {
+            return null;
+        }
+        try (InputStream stream = bodyStream) {
+            byte[] bytes = stream.readNBytes(MAX_RESPONSE_BODY_BYTES);
+            if (bytes.length == 0) {
+                return null;
+            }
+            return new String(bytes, StandardCharsets.UTF_8);
+        }
     }
 
     private record WebhookRequestBody(

@@ -3,6 +3,19 @@ spring:
     activate:
       on-profile: test
 
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5433/hookflow}
+    username: ${DB_USERNAME:hookflow}
+    password: ${DB_PASSWORD:hookflow123}
+    driver-class-name: org.postgresql.Driver
+
+hookflow:
+  encryption:
+    key: ${HOOKFLOW_ENCRYPTION_KEY:MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=}
+  delivery:
+    worker:
+      fixed-delay: 60000
+
 logging:
   level:
     root: WARN

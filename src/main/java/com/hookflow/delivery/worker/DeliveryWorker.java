@@ -98,7 +98,7 @@ public class DeliveryWorker {
 
             return false;
 
-        } catch (IOException exception) {
+        } catch (IOException | RuntimeException exception) {
 
             deliveryAttemptService.markFailed(
                     delivery.getId(),
@@ -118,7 +118,7 @@ public class DeliveryWorker {
                     delivery.getId(),
                     attempt.attemptId(),
                     result.statusCode(),
-                    null
+                    result.responseBody()
             );
 
         } else {
@@ -127,7 +127,7 @@ public class DeliveryWorker {
                     delivery.getId(),
                     attempt.attemptId(),
                     result.statusCode(),
-                    null,
+                    result.responseBody(),
                     "Endpoint returned HTTP "
                             + result.statusCode()
             );
