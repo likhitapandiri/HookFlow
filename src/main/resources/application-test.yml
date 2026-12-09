@@ -15,6 +15,9 @@ hookflow:
   delivery:
     worker:
       fixed-delay: 60000
+  outbox:
+    publisher:
+      fixed-delay: 60000
 
 logging:
   level:

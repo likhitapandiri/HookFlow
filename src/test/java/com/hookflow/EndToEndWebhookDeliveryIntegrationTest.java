@@ -7,6 +7,9 @@ import com.hookflow.endpoint.entity.EndpointSubscription;
 import com.hookflow.endpoint.entity.WebhookEndpoint;
 import com.hookflow.endpoint.repository.EndpointSubscriptionRepository;
 import com.hookflow.endpoint.repository.WebhookEndpointRepository;
+import com.hookflow.outbox.entity.OutboxStatus;
+import com.hookflow.outbox.repository.OutboxEventRepository;
+import com.hookflow.outbox.worker.OutboxPublisher;
 import com.hookflow.security.SecretEncryptionService;
 import com.hookflow.support.MockWebhookReceiver;
 import com.hookflow.tenant.entity.Tenant;
@@ -51,6 +54,10 @@ class EndToEndWebhookDeliveryIntegrationTest {
     private TimeService timeService;
     @Autowired
     private DeliveryWorker deliveryWorker;
+    @Autowired
+    private OutboxEventRepository outboxEventRepository;
+    @Autowired
+    private OutboxPublisher outboxPublisher;
 
     private final HttpClient httpClient = HttpClient.newHttpClient();
 
@@ -122,6 +129,15 @@ class EndToEndWebhookDeliveryIntegrationTest {
             assertThat(deliveries.get(0).get("status").asString()).isEqualTo(DeliveryStatus.DELIVERED.name());
 
             String deliveryId = deliveries.get(0).get("deliveryId").asString();
+            UUID deliveryUuid = UUID.fromString(deliveryId);
+            assertThat(outboxEventRepository.findByDeliveryIdOrderByCreatedAtAsc(deliveryUuid))
+                    .hasSize(1)
+                    .allMatch(o -> o.getStatus() == OutboxStatus.PENDING);
+
+            outboxPublisher.publishPendingEvents();
+            assertThat(outboxEventRepository.findByDeliveryIdOrderByCreatedAtAsc(deliveryUuid))
+                    .hasSize(1)
+                    .allMatch(o -> o.getStatus() == OutboxStatus.PUBLISHED);
             HttpResponse<String> attemptsResponse = httpClient.send(
                     HttpRequest.newBuilder()
                             .uri(URI.create(url("/api/v1/deliveries/" + deliveryId + "/attempts")))
