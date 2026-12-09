@@ -1,6 +1,8 @@
 package com.hookflow.delivery.service;
 
 import com.hookflow.common.time.TimeService;
+import com.hookflow.delivery.dispatch.DeliveryDispatchPayload;
+import com.hookflow.delivery.dispatch.DeliveryDispatchPort;
 import com.hookflow.delivery.entity.Delivery;
 import com.hookflow.delivery.entity.DeliveryStatus;
 import com.hookflow.delivery.repository.DeliveryRepository;
@@ -34,6 +36,8 @@ class DeliveryCreationServiceTest {
     @Mock
     private DeliveryRepository deliveryRepository;
     @Mock
+    private DeliveryDispatchPort deliveryDispatchPort;
+    @Mock
     private TimeService timeService;
 
     private DeliveryCreationService service;
@@ -44,6 +48,7 @@ class DeliveryCreationServiceTest {
         service = new DeliveryCreationService(
                 subscriptionMatchingService,
                 deliveryRepository,
+                deliveryDispatchPort,
                 timeService
         );
     }
@@ -68,6 +73,8 @@ class DeliveryCreationServiceTest {
         when(subscriptionMatchingService.findMatchingEndpoints(tenantId, "payment.success"))
                 .thenReturn(List.of(endpoint1, endpoint2));
         when(timeService.now()).thenReturn(now);
+        when(deliveryRepository.saveAll(org.mockito.ArgumentMatchers.anyList()))
+                .thenAnswer(inv -> inv.getArgument(0));
 
         int count = service.createDeliveries(event);
 
@@ -79,6 +86,18 @@ class DeliveryCreationServiceTest {
         assertThat(captor.getValue())
                 .hasSize(2)
                 .allMatch(d -> d.getStatus() == DeliveryStatus.PENDING);
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<DeliveryDispatchPayload>> dispatchCaptor =
+                ArgumentCaptor.forClass(List.class);
+        verify(deliveryDispatchPort).dispatch(dispatchCaptor.capture());
+        assertThat(dispatchCaptor.getValue())
+                .hasSize(2)
+                .allSatisfy(payload -> {
+                    assertThat(payload.eventId()).isEqualTo(event.getId());
+                    assertThat(payload.tenantId()).isEqualTo(tenantId);
+                    assertThat(payload.eventType()).isEqualTo("payment.success");
+                });
     }
 
     @Test
@@ -101,5 +120,6 @@ class DeliveryCreationServiceTest {
 
         assertThat(count).isZero();
         verify(deliveryRepository, never()).saveAll(org.mockito.ArgumentMatchers.any());
+        verify(deliveryDispatchPort, never()).dispatch(org.mockito.ArgumentMatchers.any());
     }
 }

@@ -2,6 +2,8 @@
 package com.hookflow.delivery.service;
 
 import com.hookflow.common.time.TimeService;
+import com.hookflow.delivery.dispatch.DeliveryDispatchPayload;
+import com.hookflow.delivery.dispatch.DeliveryDispatchPort;
 import com.hookflow.delivery.entity.Delivery;
 import com.hookflow.delivery.repository.DeliveryRepository;
 import com.hookflow.endpoint.entity.WebhookEndpoint;
@@ -22,6 +24,7 @@ public class DeliveryCreationService {
 
     private final SubscriptionMatchingService subscriptionMatchingService;
     private final DeliveryRepository deliveryRepository;
+    private final DeliveryDispatchPort deliveryDispatchPort;
     private final TimeService timeService;
 
     @Transactional
@@ -54,8 +57,20 @@ public class DeliveryCreationService {
                 ))
                 .toList();
 
-        deliveryRepository.saveAll(deliveries);
+        List<Delivery> savedDeliveries = deliveryRepository.saveAll(deliveries);
 
-        return deliveries.size();
+        List<DeliveryDispatchPayload> dispatchPayloads = savedDeliveries.stream()
+                .map(delivery -> new DeliveryDispatchPayload(
+                        delivery.getId(),
+                        event.getId(),
+                        event.getTenantId(),
+                        event.getEventType(),
+                        now
+                ))
+                .toList();
+
+        deliveryDispatchPort.dispatch(dispatchPayloads);
+
+        return savedDeliveries.size();
     }
 }
