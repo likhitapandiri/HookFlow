@@ -6,8 +6,16 @@ import com.hookflow.security.TenantPrincipal;
 
 public interface EventPublishingService {
 
-    PublishEventResponse publishEvent(
+    default PublishEventResponse publishEvent(
             TenantPrincipal tenant,
             PublishEventRequest request
+    ) {
+        return publishEvent(tenant, request, null);
+    }
+
+    PublishEventResponse publishEvent(
+            TenantPrincipal tenant,
+            PublishEventRequest request,
+            String idempotencyKey
     );
 }

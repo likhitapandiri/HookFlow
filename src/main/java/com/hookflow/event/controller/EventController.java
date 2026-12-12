@@ -8,7 +8,6 @@ import com.hookflow.event.service.EventPublishingService;
 import com.hookflow.security.TenantPrincipal;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
-
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -22,20 +21,26 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class EventController {
 
+    public static final String IDEMPOTENCY_KEY_HEADER = "Idempotency-Key";
+    public static final String IDEMPOTENT_REPLAY_HEADER = "X-Idempotent-Replay";
+
     private final EventPublishingService eventPublishingService;
     private final EventDeliveryQueryService eventDeliveryQueryService;
 
     @PostMapping
     public ResponseEntity<PublishEventResponse> publishEvent(
             @AuthenticationPrincipal TenantPrincipal tenant,
+            @RequestHeader(value = IDEMPOTENCY_KEY_HEADER, required = false) String idempotencyKey,
             @Valid @RequestBody PublishEventRequest request) {
 
         PublishEventResponse response =
-                eventPublishingService.publishEvent(tenant, request);
+                eventPublishingService.publishEvent(tenant, request, idempotencyKey);
 
-        return ResponseEntity
-                .status(HttpStatus.ACCEPTED)
-                .body(response);
+        ResponseEntity.BodyBuilder builder = ResponseEntity.status(HttpStatus.ACCEPTED);
+        if (response.duplicate()) {
+            builder.header(IDEMPOTENT_REPLAY_HEADER, "true");
+        }
+        return builder.body(response);
     }
 
     @GetMapping("/{eventId}/deliveries")

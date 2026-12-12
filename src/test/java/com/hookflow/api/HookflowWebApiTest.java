@@ -1,6 +1,7 @@
 package com.hookflow.api;
 
 import com.hookflow.common.exception.GlobalExceptionHandler;
+import com.hookflow.common.exception.IdempotencyConflictException;
 import com.hookflow.common.exception.ResourceNotFoundException;
 import com.hookflow.delivery.controller.DeliveryController;
 import com.hookflow.delivery.dto.DeliveryAttemptResponse;
@@ -48,6 +49,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -196,8 +198,8 @@ class HookflowWebApiTest {
     @Test
     void publishEventValidatesPayloadAndReturns202() throws Exception {
         UUID eventId = UUID.randomUUID();
-        when(eventPublishingService.publishEvent(eq(new TenantPrincipal(tenantId, "Acme Corp")), any()))
-                .thenReturn(new PublishEventResponse(eventId, "payment.success", "ACCEPTED", now));
+        when(eventPublishingService.publishEvent(eq(new TenantPrincipal(tenantId, "Acme Corp")), any(), eq(null)))
+                .thenReturn(new PublishEventResponse(eventId, "payment.success", "ACCEPTED", now, false));
 
         mockMvc.perform(post("/api/v1/events")
                         .header("X-API-Key", rawApiKey)
@@ -210,7 +212,8 @@ class HookflowWebApiTest {
                                 """))
                 .andExpect(status().isAccepted())
                 .andExpect(jsonPath("$.eventId").value(eventId.toString()))
-                .andExpect(jsonPath("$.status").value("ACCEPTED"));
+                .andExpect(jsonPath("$.status").value("ACCEPTED"))
+                .andExpect(jsonPath("$.duplicate").value(false));
 
         mockMvc.perform(post("/api/v1/events")
                         .header("X-API-Key", rawApiKey)
@@ -228,6 +231,45 @@ class HookflowWebApiTest {
                         .contentType(MediaType.TEXT_PLAIN)
                         .content("plain text"))
                 .andExpect(status().isUnsupportedMediaType());
+    }
+
+    @Test
+    void publishEventHandlesIdempotentReplayAndConflict() throws Exception {
+        UUID eventId = UUID.randomUUID();
+        when(eventPublishingService.publishEvent(
+                eq(new TenantPrincipal(tenantId, "Acme Corp")), any(), eq("pay-101")
+        )).thenReturn(new PublishEventResponse(eventId, "payment.success", "ACCEPTED", now, true));
+
+        mockMvc.perform(post("/api/v1/events")
+                        .header("X-API-Key", rawApiKey)
+                        .header("Idempotency-Key", "pay-101")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "eventType": "payment.success",
+                                  "payload": {"paymentId": "PAY-101"}
+                                }
+                                """))
+                .andExpect(status().isAccepted())
+                .andExpect(header().string("X-Idempotent-Replay", "true"))
+                .andExpect(jsonPath("$.eventId").value(eventId.toString()))
+                .andExpect(jsonPath("$.duplicate").value(true));
+
+        when(eventPublishingService.publishEvent(
+                eq(new TenantPrincipal(tenantId, "Acme Corp")), any(), eq("pay-conflict")
+        )).thenThrow(new IdempotencyConflictException("Payload mismatch"));
+
+        mockMvc.perform(post("/api/v1/events")
+                        .header("X-API-Key", rawApiKey)
+                        .header("Idempotency-Key", "pay-conflict")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "eventType": "payment.success",
+                                  "payload": {"paymentId": "PAY-999"}
+                                }
+                                """))
+                .andExpect(status().isConflict());
     }
 
     @Test

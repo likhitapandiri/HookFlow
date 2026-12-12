@@ -1,79 +1,92 @@
-
 package com.hookflow.event.service;
 
-import com.hookflow.common.time.TimeService;
-import com.hookflow.delivery.service.DeliveryCreationService;
 import com.hookflow.event.dto.PublishEventRequest;
 import com.hookflow.event.dto.PublishEventResponse;
 import com.hookflow.event.entity.Event;
-import com.hookflow.event.entity.EventStatus;
-import com.hookflow.event.repository.EventRepository;
 import com.hookflow.security.TenantPrincipal;
-
 import lombok.RequiredArgsConstructor;
-
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Locale;
-import java.util.UUID;
+import java.util.Optional;
 
 @Service
 @RequiredArgsConstructor
-public class EventPublishingServiceImpl
-        implements EventPublishingService {
+public class EventPublishingServiceImpl implements EventPublishingService {
 
-    private final EventRepository eventRepository;
-    private final TimeService timeService;
-    private final DeliveryCreationService deliveryCreationService;
+    private final EventIdempotencyService idempotencyService;
+    private final EventPersistenceService persistenceService;
 
     @Override
-    @Transactional
     public PublishEventResponse publishEvent(
             TenantPrincipal tenant,
-            PublishEventRequest request
+            PublishEventRequest request,
+            String rawIdempotencyKey
     ) {
-
         if (tenant == null || tenant.tenantId() == null) {
-            throw new IllegalArgumentException(
-                    "Authenticated tenant is required"
-            );
+            throw new IllegalArgumentException("Authenticated tenant is required");
         }
-
         if (request == null) {
-            throw new IllegalArgumentException(
-                    "Event request is required"
-            );
+            throw new IllegalArgumentException("Event request is required");
+        }
+        if (request.payload() == null || !request.payload().isObject()) {
+            throw new IllegalArgumentException("Payload must be a JSON object");
         }
 
-        if (request.payload() == null ||
-                !request.payload().isObject()) {
+        String normalizedEventType = request.eventType().toLowerCase(Locale.ROOT);
+        String idempotencyKey = idempotencyService.normalizeKey(rawIdempotencyKey);
 
-            throw new IllegalArgumentException(
-                    "Payload must be a JSON object"
+        if (idempotencyKey == null) {
+            Event saved = persistenceService.persistEventAndDeliveries(
+                    tenant.tenantId(),
+                    normalizedEventType,
+                    request.payload(),
+                    null,
+                    null
             );
+            return toResponse(saved, false);
         }
 
-        UUID eventId = UUID.randomUUID();
-
-        Event event = new Event(
-                eventId,
-                tenant.tenantId(),
-                request.eventType().toLowerCase(Locale.ROOT),
-                request.payload(),
-                EventStatus.ACCEPTED,
-                timeService.now()
+        String requestHash = idempotencyService.computeRequestHash(
+                normalizedEventType,
+                request.payload()
         );
 
-        Event savedEvent = eventRepository.save(event);
+        Optional<Event> existing = persistenceService.findExistingByIdempotencyKey(
+                tenant.tenantId(),
+                idempotencyKey
+        );
+        if (existing.isPresent()) {
+            idempotencyService.validateMatchingRequest(existing.get(), requestHash);
+            return toResponse(existing.get(), true);
+        }
 
-        deliveryCreationService.createDeliveries(savedEvent);
+        try {
+            Event saved = persistenceService.persistEventAndDeliveries(
+                    tenant.tenantId(),
+                    normalizedEventType,
+                    request.payload(),
+                    idempotencyKey,
+                    requestHash
+            );
+            return toResponse(saved, false);
+        } catch (DataIntegrityViolationException exception) {
+            Event winner = persistenceService
+                    .findExistingByIdempotencyKey(tenant.tenantId(), idempotencyKey)
+                    .orElseThrow(() -> exception);
+            idempotencyService.validateMatchingRequest(winner, requestHash);
+            return toResponse(winner, true);
+        }
+    }
 
+    private PublishEventResponse toResponse(Event event, boolean duplicate) {
         return new PublishEventResponse(
-                savedEvent.getId(),
-                savedEvent.getEventType(),
-                savedEvent.getStatus().name(),
-                savedEvent.getCreatedAt()
+                event.getId(),
+                event.getEventType(),
+                event.getStatus().name(),
+                event.getCreatedAt(),
+                duplicate
         );
     }
 }

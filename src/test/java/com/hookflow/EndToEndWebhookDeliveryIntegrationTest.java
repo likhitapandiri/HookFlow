@@ -91,17 +91,21 @@ class EndToEndWebhookDeliveryIntegrationTest {
             ));
             subscriptionRepository.save(new EndpointSubscription(endpoint, "payment.success", now));
 
-            // 3. Publish an event as Tenant A
+            // 3. Publish an event as Tenant A with Idempotency-Key and verify duplicate safety
+            String idempotencyKey = "e2e-pay-" + UUID.randomUUID();
+            String eventBody = """
+                    {
+                      "eventType": "payment.success",
+                      "payload": {"paymentId": "PAY-E2E-1", "amount": 2500}
+                    }
+                    """;
+
             HttpRequest publishRequest = HttpRequest.newBuilder()
                     .uri(URI.create(url("/api/v1/events")))
                     .header("Content-Type", "application/json")
                     .header("X-API-Key", apiKeyA)
-                    .POST(HttpRequest.BodyPublishers.ofString("""
-                            {
-                              "eventType": "payment.success",
-                              "payload": {"paymentId": "PAY-E2E-1", "amount": 2500}
-                            }
-                            """))
+                    .header("Idempotency-Key", idempotencyKey)
+                    .POST(HttpRequest.BodyPublishers.ofString(eventBody))
                     .build();
 
             HttpResponse<String> publishResponse =
@@ -109,6 +113,26 @@ class EndToEndWebhookDeliveryIntegrationTest {
             assertThat(publishResponse.statusCode()).isEqualTo(202);
 
             String eventId = objectMapper.readTree(publishResponse.body()).get("eventId").asString();
+
+            // Repeated request with same Idempotency-Key returns same eventId and X-Idempotent-Replay: true
+            HttpResponse<String> duplicateResponse =
+                    httpClient.send(publishRequest, HttpResponse.BodyHandlers.ofString());
+            assertThat(duplicateResponse.statusCode()).isEqualTo(202);
+            assertThat(duplicateResponse.headers().firstValue("X-Idempotent-Replay")).contains("true");
+            assertThat(objectMapper.readTree(duplicateResponse.body()).get("eventId").asString()).isEqualTo(eventId);
+
+            // Different tenant reusing the same Idempotency-Key creates its own independent event
+            HttpRequest tenantBRequest = HttpRequest.newBuilder()
+                    .uri(URI.create(url("/api/v1/events")))
+                    .header("Content-Type", "application/json")
+                    .header("X-API-Key", apiKeyB)
+                    .header("Idempotency-Key", idempotencyKey)
+                    .POST(HttpRequest.BodyPublishers.ofString(eventBody))
+                    .build();
+            HttpResponse<String> tenantBResponse =
+                    httpClient.send(tenantBRequest, HttpResponse.BodyHandlers.ofString());
+            assertThat(tenantBResponse.statusCode()).isEqualTo(202);
+            assertThat(objectMapper.readTree(tenantBResponse.body()).get("eventId").asString()).isNotEqualTo(eventId);
 
             HttpResponse<String> initialDeliveriesResponse = httpClient.send(
                     HttpRequest.newBuilder()
