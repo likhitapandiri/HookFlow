@@ -24,6 +24,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -64,17 +65,17 @@ class DeliveryAttemptServiceTest {
                 now
         );
         Delivery delivery = new Delivery(UUID.randomUUID(), event, endpoint, now);
-        delivery.markProcessing(now);
+        delivery.claimWithLease(UUID.randomUUID(), "worker-1", now, now.plusSeconds(45));
         return delivery;
     }
 
     @Test
-    void startAttemptCreatesInProgressAttempt() {
+    void startAttemptCreatesInProgressAttemptWhenLeaseMatches() {
         Delivery delivery = processingDelivery();
         when(deliveryRepository.findByIdForUpdate(delivery.getId())).thenReturn(Optional.of(delivery));
         when(timeService.now()).thenReturn(now);
 
-        AttemptContext context = service.startAttempt(delivery.getId());
+        AttemptContext context = service.startAttempt(delivery.getId(), delivery.getLeaseToken());
 
         assertThat(context.attemptNumber()).isEqualTo(1);
         assertThat(delivery.getAttemptCount()).isEqualTo(1);
@@ -82,8 +83,19 @@ class DeliveryAttemptServiceTest {
     }
 
     @Test
+    void rejectsAttemptOperationsWhenLeaseTokenIsStale() {
+        Delivery delivery = processingDelivery();
+        UUID staleLeaseToken = UUID.randomUUID();
+        when(deliveryRepository.findByIdForUpdate(delivery.getId())).thenReturn(Optional.of(delivery));
+
+        assertThatThrownBy(() -> service.startAttempt(delivery.getId(), staleLeaseToken))
+                .isInstanceOf(StaleDeliveryLeaseException.class);
+    }
+
+    @Test
     void markSucceededUpdatesAttemptAndMarksDeliveryDelivered() {
         Delivery delivery = processingDelivery();
+        UUID leaseToken = delivery.getLeaseToken();
         delivery.beginAttempt(now);
         DeliveryAttempt attempt = new DeliveryAttempt(UUID.randomUUID(), delivery, 1, now);
 
@@ -91,16 +103,18 @@ class DeliveryAttemptServiceTest {
         when(attemptRepository.findById(attempt.getId())).thenReturn(Optional.of(attempt));
         when(timeService.now()).thenReturn(now.plusSeconds(1));
 
-        service.markSucceeded(delivery.getId(), attempt.getId(), 200, "{\"ok\":true}");
+        service.markSucceeded(delivery.getId(), attempt.getId(), leaseToken, 200, "{\"ok\":true}");
 
         assertThat(attempt.getStatus()).isEqualTo(DeliveryAttemptStatus.SUCCEEDED);
         assertThat(attempt.getResponseBody()).isEqualTo("{\"ok\":true}");
         assertThat(delivery.getStatus()).isEqualTo(DeliveryStatus.DELIVERED);
+        assertThat(delivery.getLeaseToken()).isNull();
     }
 
     @Test
     void markFailedSchedulesRetryOn503WhenAttemptsRemain() {
         Delivery delivery = processingDelivery();
+        UUID leaseToken = delivery.getLeaseToken();
         delivery.beginAttempt(now);
         DeliveryAttempt attempt = new DeliveryAttempt(UUID.randomUUID(), delivery, 1, now);
         Instant completedAt = now.plusSeconds(1);
@@ -109,16 +123,25 @@ class DeliveryAttemptServiceTest {
         when(attemptRepository.findById(attempt.getId())).thenReturn(Optional.of(attempt));
         when(timeService.now()).thenReturn(completedAt);
 
-        service.markFailed(delivery.getId(), attempt.getId(), 503, "busy", "Endpoint returned HTTP 503");
+        service.markFailed(
+                delivery.getId(),
+                attempt.getId(),
+                leaseToken,
+                503,
+                "busy",
+                "Endpoint returned HTTP 503"
+        );
 
         assertThat(attempt.getStatus()).isEqualTo(DeliveryAttemptStatus.FAILED);
         assertThat(delivery.getStatus()).isEqualTo(DeliveryStatus.PENDING);
         assertThat(delivery.getNextAttemptAt()).isEqualTo(completedAt.plusSeconds(5));
+        assertThat(delivery.getLeaseToken()).isNull();
     }
 
     @Test
     void markFailedMarksPermanentlyFailedOnHttp400() {
         Delivery delivery = processingDelivery();
+        UUID leaseToken = delivery.getLeaseToken();
         delivery.beginAttempt(now);
         DeliveryAttempt attempt = new DeliveryAttempt(UUID.randomUUID(), delivery, 1, now);
 
@@ -126,9 +149,17 @@ class DeliveryAttemptServiceTest {
         when(attemptRepository.findById(attempt.getId())).thenReturn(Optional.of(attempt));
         when(timeService.now()).thenReturn(now.plusSeconds(1));
 
-        service.markFailed(delivery.getId(), attempt.getId(), 400, "bad payload", "Endpoint returned HTTP 400");
+        service.markFailed(
+                delivery.getId(),
+                attempt.getId(),
+                leaseToken,
+                400,
+                "bad payload",
+                "Endpoint returned HTTP 400"
+        );
 
         assertThat(delivery.getStatus()).isEqualTo(DeliveryStatus.FAILED);
         assertThat(delivery.getNextAttemptAt()).isNull();
+        assertThat(delivery.getLeaseToken()).isNull();
     }
 }

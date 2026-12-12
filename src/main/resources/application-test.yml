@@ -15,6 +15,10 @@ hookflow:
   delivery:
     worker:
       fixed-delay: 60000
+      lease-duration: 45s
+      lease-buffer: 15s
+    recovery:
+      fixed-delay: 60000
   outbox:
     publisher:
       fixed-delay: 60000

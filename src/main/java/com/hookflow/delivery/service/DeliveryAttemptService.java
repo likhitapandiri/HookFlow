@@ -1,13 +1,13 @@
-
 package com.hookflow.delivery.service;
 
 import com.hookflow.common.time.TimeService;
 import com.hookflow.delivery.dto.AttemptContext;
 import com.hookflow.delivery.entity.Delivery;
 import com.hookflow.delivery.entity.DeliveryAttempt;
+import com.hookflow.delivery.entity.DeliveryAttemptStatus;
+import com.hookflow.delivery.entity.DeliveryStatus;
 import com.hookflow.delivery.repository.DeliveryAttemptRepository;
 import com.hookflow.delivery.repository.DeliveryRepository;
-
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -35,18 +35,10 @@ public class DeliveryAttemptService {
     }
 
     @Transactional
-    public AttemptContext startAttempt(UUID deliveryId) {
-
-        Delivery delivery = deliveryRepository
-                .findByIdForUpdate(deliveryId)
-                .orElseThrow(() ->
-                        new IllegalArgumentException(
-                                "Delivery not found: " + deliveryId
-                        )
-                );
+    public AttemptContext startAttempt(UUID deliveryId, UUID expectedLeaseToken) {
+        Delivery delivery = getLockedDeliveryWithLease(deliveryId, expectedLeaseToken);
 
         Instant now = timeService.now();
-
         int attemptNumber = delivery.beginAttempt(now);
 
         DeliveryAttempt attempt = new DeliveryAttempt(
@@ -68,13 +60,12 @@ public class DeliveryAttemptService {
     public void markSucceeded(
             UUID deliveryId,
             UUID attemptId,
+            UUID expectedLeaseToken,
             int responseStatus,
             String responseBody
     ) {
-        Delivery delivery = getLockedDelivery(deliveryId);
-
+        Delivery delivery = getLockedDeliveryWithLease(deliveryId, expectedLeaseToken);
         DeliveryAttempt attempt = getAttempt(attemptId);
-
         validateAttempt(delivery, attempt);
 
         Instant now = timeService.now();
@@ -92,14 +83,13 @@ public class DeliveryAttemptService {
     public void markFailed(
             UUID deliveryId,
             UUID attemptId,
+            UUID expectedLeaseToken,
             Integer responseStatus,
             String responseBody,
             String errorMessage
     ) {
-        Delivery delivery = getLockedDelivery(deliveryId);
-
+        Delivery delivery = getLockedDeliveryWithLease(deliveryId, expectedLeaseToken);
         DeliveryAttempt attempt = getAttempt(attemptId);
-
         validateAttempt(delivery, attempt);
 
         Instant now = timeService.now();
@@ -111,28 +101,21 @@ public class DeliveryAttemptService {
                 now
         );
 
-        boolean retryable =
-                retryPolicy.isRetryable(responseStatus);
-
-        boolean attemptsRemaining =
-                delivery.getAttemptCount() < delivery.getMaxAttempts();
+        boolean retryable = retryPolicy.isRetryable(responseStatus);
+        boolean attemptsRemaining = delivery.getAttemptCount() < delivery.getMaxAttempts();
 
         if (retryable && attemptsRemaining) {
-
-            Instant nextAttemptAt =
-                    retryPolicy.calculateNextAttemptAt(
-                            attempt.getAttemptNumber(),
-                            now
-                    );
+            Instant nextAttemptAt = retryPolicy.calculateNextAttemptAt(
+                    attempt.getAttemptNumber(),
+                    now
+            );
 
             delivery.scheduleRetry(
                     responseStatus,
                     errorMessage,
                     nextAttemptAt
             );
-
         } else {
-
             delivery.markPermanentlyFailed(
                     responseStatus,
                     errorMessage,
@@ -141,45 +124,44 @@ public class DeliveryAttemptService {
         }
     }
 
-    private Delivery getLockedDelivery(UUID deliveryId) {
-        return deliveryRepository
+    private Delivery getLockedDeliveryWithLease(UUID deliveryId, UUID expectedLeaseToken) {
+        Delivery delivery = deliveryRepository
                 .findByIdForUpdate(deliveryId)
-                .orElseThrow(() ->
-                        new IllegalArgumentException(
-                                "Delivery not found: " + deliveryId
-                        )
-                );
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "Delivery not found: " + deliveryId
+                ));
+
+        if (delivery.getStatus() != DeliveryStatus.PROCESSING) {
+            throw new StaleDeliveryLeaseException(
+                    "Delivery is not PROCESSING: " + deliveryId
+            );
+        }
+
+        if (!delivery.hasActiveLease(expectedLeaseToken)) {
+            throw new StaleDeliveryLeaseException(
+                    "Delivery lease expired or owned by another worker: " + deliveryId
+            );
+        }
+
+        return delivery;
     }
 
     private DeliveryAttempt getAttempt(UUID attemptId) {
         return attemptRepository
                 .findById(attemptId)
-                .orElseThrow(() ->
-                        new IllegalArgumentException(
-                                "Delivery attempt not found: " + attemptId
-                        )
-                );
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "Delivery attempt not found: " + attemptId
+                ));
     }
 
-    private void validateAttempt(
-            Delivery delivery,
-            DeliveryAttempt attempt
-    ) {
+    private void validateAttempt(Delivery delivery, DeliveryAttempt attempt) {
         if (!attempt.getDelivery().getId().equals(delivery.getId())) {
             throw new IllegalArgumentException(
                     "Attempt does not belong to this delivery"
             );
         }
 
-        if (delivery.getStatus()
-                != com.hookflow.delivery.entity.DeliveryStatus.PROCESSING) {
-            throw new IllegalStateException(
-                    "Delivery is not PROCESSING"
-            );
-        }
-
-        if (attempt.getStatus()
-                != com.hookflow.delivery.entity.DeliveryAttemptStatus.IN_PROGRESS) {
+        if (attempt.getStatus() != DeliveryAttemptStatus.IN_PROGRESS) {
             throw new IllegalStateException(
                     "Attempt is not IN_PROGRESS"
             );

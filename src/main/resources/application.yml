@@ -46,6 +46,11 @@ hookflow:
     worker:
       fixed-delay: 1000
       batch-size: 10
+      lease-duration: 45s
+      lease-buffer: 15s
+    recovery:
+      fixed-delay: 5000
+      batch-size: 25
   outbox:
     publisher:
       fixed-delay: 1000

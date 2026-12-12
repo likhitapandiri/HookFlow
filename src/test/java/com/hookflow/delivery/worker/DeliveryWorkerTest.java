@@ -8,6 +8,7 @@ import com.hookflow.delivery.http.WebhookHttpResult;
 import com.hookflow.delivery.service.DeliveryAttemptService;
 import com.hookflow.delivery.service.DeliveryClaimService;
 import com.hookflow.delivery.service.DeliveryExecutionService;
+import com.hookflow.delivery.service.StaleDeliveryLeaseException;
 import com.hookflow.endpoint.entity.WebhookEndpoint;
 import com.hookflow.event.entity.Event;
 import com.hookflow.event.entity.EventStatus;
@@ -24,7 +25,9 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -68,7 +71,7 @@ class DeliveryWorkerTest {
         return new Delivery(deliveryId, event, endpoint, now);
     }
 
-    private ClaimedDelivery claimedFor(Delivery delivery) {
+    private ClaimedDelivery claimedFor(Delivery delivery, UUID leaseToken) {
         return new ClaimedDelivery(
                 delivery.getId(),
                 delivery.getEvent().getId(),
@@ -77,7 +80,8 @@ class DeliveryWorkerTest {
                 delivery.getEvent().getCreatedAt(),
                 UUID.randomUUID(),
                 delivery.getEndpoint().getUrl(),
-                delivery.getEndpoint().getTimeoutMs()
+                delivery.getEndpoint().getTimeoutMs(),
+                leaseToken
         );
     }
 
@@ -85,28 +89,32 @@ class DeliveryWorkerTest {
     void recordsSucceededAttemptWithResponseBodyOnHttp200() throws Exception {
         UUID deliveryId = UUID.randomUUID();
         UUID attemptId = UUID.randomUUID();
+        UUID leaseToken = UUID.randomUUID();
         Delivery delivery = sampleDelivery(deliveryId);
+        ClaimedDelivery claimed = claimedFor(delivery, leaseToken);
 
-        when(deliveryClaimService.claimPendingDeliveries(10)).thenReturn(List.of(claimedFor(delivery)));
-        when(deliveryExecutionService.loadClaimedDelivery(deliveryId)).thenReturn(delivery);
-        when(deliveryAttemptService.startAttempt(deliveryId)).thenReturn(new AttemptContext(attemptId, 1));
+        when(deliveryClaimService.claimPendingDeliveries(10)).thenReturn(List.of(claimed));
+        when(deliveryExecutionService.loadClaimedDelivery(deliveryId, leaseToken)).thenReturn(delivery);
+        when(deliveryAttemptService.startAttempt(deliveryId, leaseToken)).thenReturn(new AttemptContext(attemptId, 1));
         when(webhookHttpClient.send(delivery.getEvent(), delivery.getEndpoint()))
                 .thenReturn(new WebhookHttpResult(200, "{\"ok\":true}"));
 
         worker.processPendingDeliveries();
 
-        verify(deliveryAttemptService).markSucceeded(deliveryId, attemptId, 200, "{\"ok\":true}");
+        verify(deliveryAttemptService).markSucceeded(deliveryId, attemptId, leaseToken, 200, "{\"ok\":true}");
     }
 
     @Test
     void recordsFailedAttemptOnIoException() throws Exception {
         UUID deliveryId = UUID.randomUUID();
         UUID attemptId = UUID.randomUUID();
+        UUID leaseToken = UUID.randomUUID();
         Delivery delivery = sampleDelivery(deliveryId);
+        ClaimedDelivery claimed = claimedFor(delivery, leaseToken);
 
-        when(deliveryClaimService.claimPendingDeliveries(10)).thenReturn(List.of(claimedFor(delivery)));
-        when(deliveryExecutionService.loadClaimedDelivery(deliveryId)).thenReturn(delivery);
-        when(deliveryAttemptService.startAttempt(deliveryId)).thenReturn(new AttemptContext(attemptId, 1));
+        when(deliveryClaimService.claimPendingDeliveries(10)).thenReturn(List.of(claimed));
+        when(deliveryExecutionService.loadClaimedDelivery(deliveryId, leaseToken)).thenReturn(delivery);
+        when(deliveryAttemptService.startAttempt(deliveryId, leaseToken)).thenReturn(new AttemptContext(attemptId, 1));
         when(webhookHttpClient.send(delivery.getEvent(), delivery.getEndpoint()))
                 .thenThrow(new IOException("connection reset"));
 
@@ -115,6 +123,7 @@ class DeliveryWorkerTest {
         verify(deliveryAttemptService).markFailed(
                 deliveryId,
                 attemptId,
+                leaseToken,
                 null,
                 null,
                 "HTTP request failed: IOException"
@@ -125,11 +134,13 @@ class DeliveryWorkerTest {
     void recordsFailedAttemptOnUnexpectedRuntimeException() throws Exception {
         UUID deliveryId = UUID.randomUUID();
         UUID attemptId = UUID.randomUUID();
+        UUID leaseToken = UUID.randomUUID();
         Delivery delivery = sampleDelivery(deliveryId);
+        ClaimedDelivery claimed = claimedFor(delivery, leaseToken);
 
-        when(deliveryClaimService.claimPendingDeliveries(10)).thenReturn(List.of(claimedFor(delivery)));
-        when(deliveryExecutionService.loadClaimedDelivery(deliveryId)).thenReturn(delivery);
-        when(deliveryAttemptService.startAttempt(deliveryId)).thenReturn(new AttemptContext(attemptId, 1));
+        when(deliveryClaimService.claimPendingDeliveries(10)).thenReturn(List.of(claimed));
+        when(deliveryExecutionService.loadClaimedDelivery(deliveryId, leaseToken)).thenReturn(delivery);
+        when(deliveryAttemptService.startAttempt(deliveryId, leaseToken)).thenReturn(new AttemptContext(attemptId, 1));
         when(webhookHttpClient.send(delivery.getEvent(), delivery.getEndpoint()))
                 .thenThrow(new IllegalArgumentException("Invalid URI"));
 
@@ -138,9 +149,26 @@ class DeliveryWorkerTest {
         verify(deliveryAttemptService).markFailed(
                 deliveryId,
                 attemptId,
+                leaseToken,
                 null,
                 null,
                 "HTTP request failed: IllegalArgumentException"
         );
+    }
+
+    @Test
+    void skipsExecutionGracefullyWhenLeaseIsStale() {
+        UUID deliveryId = UUID.randomUUID();
+        UUID leaseToken = UUID.randomUUID();
+        Delivery delivery = sampleDelivery(deliveryId);
+        ClaimedDelivery claimed = claimedFor(delivery, leaseToken);
+
+        when(deliveryExecutionService.loadClaimedDelivery(deliveryId, leaseToken))
+                .thenThrow(new StaleDeliveryLeaseException("lease expired"));
+
+        boolean result = worker.processDelivery(claimed);
+
+        assertThat(result).isTrue();
+        verifyNoInteractions(webhookHttpClient, deliveryAttemptService);
     }
 }

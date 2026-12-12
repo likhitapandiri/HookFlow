@@ -1,6 +1,7 @@
 package com.hookflow.delivery.repository;
 
 import com.hookflow.delivery.entity.DeliveryAttempt;
+import com.hookflow.delivery.entity.DeliveryAttemptStatus;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -23,5 +24,10 @@ public interface DeliveryAttemptRepository
     List<DeliveryAttempt> findHistoryForTenant(
             @Param("deliveryId") UUID deliveryId,
             @Param("tenantId") UUID tenantId
+    );
+
+    List<DeliveryAttempt> findByDelivery_IdAndStatus(
+            UUID deliveryId,
+            DeliveryAttemptStatus status
     );
 }

@@ -111,4 +111,38 @@ class DeliveryStateMachineTest {
         assertThat(attempt.getResponseBody()).hasSize(4000);
         assertThat(attempt.getErrorMessage()).hasSize(2000);
     }
+
+    @Test
+    void claimsWithLeaseAndRecoversExpiredLeaseBeforeAndAtMaxAttempts() {
+        Instant now = Instant.parse("2026-12-08T00:00:00Z");
+        UUID leaseToken = UUID.randomUUID();
+        Delivery delivery = newPendingDelivery();
+
+        delivery.claimWithLease(leaseToken, "worker-1", now, now.plusSeconds(45));
+        assertThat(delivery.getStatus()).isEqualTo(DeliveryStatus.PROCESSING);
+        assertThat(delivery.getLeaseToken()).isEqualTo(leaseToken);
+        assertThat(delivery.getClaimedBy()).isEqualTo("worker-1");
+        assertThat(delivery.hasActiveLease(leaseToken)).isTrue();
+        assertThat(delivery.hasActiveLease(UUID.randomUUID())).isFalse();
+
+        delivery.recoverExpiredLease(now.plusSeconds(50), now.plusSeconds(55), "Lease expired");
+        assertThat(delivery.getStatus()).isEqualTo(DeliveryStatus.PENDING);
+        assertThat(delivery.getLeaseToken()).isNull();
+        assertThat(delivery.getLeaseExpiresAt()).isNull();
+        assertThat(delivery.getClaimedBy()).isNull();
+        assertThat(delivery.getNextAttemptAt()).isEqualTo(now.plusSeconds(55));
+
+        for (int i = 1; i <= 5; i++) {
+            delivery.claimWithLease(UUID.randomUUID(), "worker-1", now, now.plusSeconds(45));
+            delivery.beginAttempt(now);
+            if (i < 5) {
+                delivery.scheduleRetry(503, "retry", now.plusSeconds(5));
+            }
+        }
+
+        delivery.recoverExpiredLease(now.plusSeconds(60), now.plusSeconds(65), "Max attempts exhausted");
+        assertThat(delivery.getStatus()).isEqualTo(DeliveryStatus.FAILED);
+        assertThat(delivery.getProcessedAt()).isEqualTo(now.plusSeconds(60));
+        assertThat(delivery.getNextAttemptAt()).isNull();
+    }
 }

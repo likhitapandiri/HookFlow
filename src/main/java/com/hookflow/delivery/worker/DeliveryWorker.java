@@ -8,6 +8,8 @@ import com.hookflow.delivery.http.WebhookHttpResult;
 import com.hookflow.delivery.service.DeliveryAttemptService;
 import com.hookflow.delivery.service.DeliveryClaimService;
 import com.hookflow.delivery.service.DeliveryExecutionService;
+import com.hookflow.delivery.service.StaleDeliveryLeaseException;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -15,7 +17,9 @@ import org.springframework.stereotype.Component;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.UUID;
 
+@Slf4j
 @Component
 public class DeliveryWorker {
 
@@ -79,65 +83,82 @@ public class DeliveryWorker {
     }
 
     public boolean processDelivery(ClaimedDelivery claimedDelivery) {
-        // Load Delivery with Event and WebhookEndpoint.
-        Delivery delivery =
-                deliveryExecutionService.loadClaimedDelivery(
-                        claimedDelivery.deliveryId()
-                );
-
-        // Create an attempt before making the HTTP request.
-        AttemptContext attempt =
-                deliveryAttemptService.startAttempt(
-                        delivery.getId()
-                );
-
-        WebhookHttpResult result;
+        UUID deliveryId = claimedDelivery.deliveryId();
+        UUID leaseToken = claimedDelivery.leaseToken();
 
         try {
-            result = webhookHttpClient.send(
-                    delivery.getEvent(),
-                    delivery.getEndpoint()
+            // Load Delivery with Event and WebhookEndpoint and verify lease.
+            Delivery delivery = deliveryExecutionService.loadClaimedDelivery(
+                    deliveryId,
+                    leaseToken
             );
-        } catch (InterruptedException exception) {
-            deliveryAttemptService.markFailed(
+
+            // Create an attempt before making the HTTP request.
+            AttemptContext attempt = deliveryAttemptService.startAttempt(
                     delivery.getId(),
-                    attempt.attemptId(),
-                    null,
-                    null,
-                    "HTTP request interrupted"
+                    leaseToken
             );
-            Thread.currentThread().interrupt();
-            return false;
-        } catch (IOException | RuntimeException exception) {
-            deliveryAttemptService.markFailed(
-                    delivery.getId(),
-                    attempt.attemptId(),
-                    null,
-                    null,
-                    "HTTP request failed: "
-                            + exception.getClass().getSimpleName()
+
+            WebhookHttpResult result;
+
+            try {
+                result = webhookHttpClient.send(
+                        delivery.getEvent(),
+                        delivery.getEndpoint()
+                );
+            } catch (InterruptedException exception) {
+                deliveryAttemptService.markFailed(
+                        delivery.getId(),
+                        attempt.attemptId(),
+                        leaseToken,
+                        null,
+                        null,
+                        "HTTP request interrupted"
+                );
+                Thread.currentThread().interrupt();
+                return false;
+            } catch (IOException | RuntimeException exception) {
+                deliveryAttemptService.markFailed(
+                        delivery.getId(),
+                        attempt.attemptId(),
+                        leaseToken,
+                        null,
+                        null,
+                        "HTTP request failed: "
+                                + exception.getClass().getSimpleName()
+                );
+                return true;
+            }
+
+            if (result.isSuccessful()) {
+                deliveryAttemptService.markSucceeded(
+                        delivery.getId(),
+                        attempt.attemptId(),
+                        leaseToken,
+                        result.statusCode(),
+                        result.responseBody()
+                );
+            } else {
+                deliveryAttemptService.markFailed(
+                        delivery.getId(),
+                        attempt.attemptId(),
+                        leaseToken,
+                        result.statusCode(),
+                        result.responseBody(),
+                        "Endpoint returned HTTP "
+                                + result.statusCode()
+                );
+            }
+
+            return true;
+        } catch (StaleDeliveryLeaseException exception) {
+            log.warn(
+                    "Skipping delivery {} because lease {} is stale: {}",
+                    deliveryId,
+                    leaseToken,
+                    exception.getMessage()
             );
             return true;
         }
-
-        if (result.isSuccessful()) {
-            deliveryAttemptService.markSucceeded(
-                    delivery.getId(),
-                    attempt.attemptId(),
-                    result.statusCode(),
-                    result.responseBody()
-            );
-        } else {
-            deliveryAttemptService.markFailed(
-                    delivery.getId(),
-                    attempt.attemptId(),
-                    result.statusCode(),
-                    result.responseBody(),
-                    "Endpoint returned HTTP "
-                            + result.statusCode()
-            );
-        }
-
-        return true;
     }
 }

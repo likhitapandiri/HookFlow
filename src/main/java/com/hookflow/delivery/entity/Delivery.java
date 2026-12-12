@@ -64,6 +64,15 @@ public class Delivery {
     @Column(name = "last_attempt_at")
     private Instant lastAttemptAt;
 
+    @Column(name = "lease_token")
+    private UUID leaseToken;
+
+    @Column(name = "lease_expires_at")
+    private Instant leaseExpiresAt;
+
+    @Column(name = "claimed_by", length = 100)
+    private String claimedBy;
+
     protected Delivery() {
         // Required by JPA
     }
@@ -82,16 +91,67 @@ public class Delivery {
     }
 
     public void markProcessing(Instant now) {
+        claimWithLease(UUID.randomUUID(), "local-worker", now, now.plusSeconds(45));
+    }
+
+    public void claimWithLease(
+            UUID leaseToken,
+            String workerId,
+            Instant now,
+            Instant leaseExpiresAt
+    ) {
         if (status != DeliveryStatus.PENDING) {
             throw new IllegalStateException(
                     "Only pending deliveries can be processed"
             );
         }
+        if (leaseToken == null) {
+            throw new IllegalArgumentException("Lease token is required");
+        }
+        if (leaseExpiresAt == null || !leaseExpiresAt.isAfter(now)) {
+            throw new IllegalArgumentException("Lease expiration must be after claim time");
+        }
 
         this.status = DeliveryStatus.PROCESSING;
         this.claimedAt = now;
+        this.claimedBy = truncate(workerId, 100);
+        this.leaseToken = leaseToken;
+        this.leaseExpiresAt = leaseExpiresAt;
         this.nextAttemptAt = null;
         this.lastError = null;
+    }
+
+    public boolean hasActiveLease(UUID expectedLeaseToken) {
+        return status == DeliveryStatus.PROCESSING
+                && expectedLeaseToken != null
+                && expectedLeaseToken.equals(this.leaseToken);
+    }
+
+    public void recoverExpiredLease(
+            Instant now,
+            Instant nextAttemptAt,
+            String error
+    ) {
+        if (status != DeliveryStatus.PROCESSING) {
+            throw new IllegalStateException(
+                    "Only PROCESSING deliveries can recover from an expired lease"
+            );
+        }
+
+        this.leaseToken = null;
+        this.leaseExpiresAt = null;
+        this.claimedBy = null;
+        this.lastError = truncate(error, 2000);
+
+        if (attemptCount < maxAttempts) {
+            this.status = DeliveryStatus.PENDING;
+            this.nextAttemptAt = nextAttemptAt;
+            this.processedAt = null;
+        } else {
+            this.status = DeliveryStatus.FAILED;
+            this.nextAttemptAt = null;
+            this.processedAt = now;
+        }
     }
 
     public void markDelivered(
@@ -108,6 +168,9 @@ public class Delivery {
         this.responseStatus = responseStatus;
         this.lastError = null;
         this.nextAttemptAt = null;
+        this.leaseToken = null;
+        this.leaseExpiresAt = null;
+        this.claimedBy = null;
         this.processedAt = now;
     }
 
@@ -200,6 +263,9 @@ public class Delivery {
         this.responseStatus = responseStatus;
         this.lastError = truncate(error, 2000);
         this.nextAttemptAt = nextAttemptAt;
+        this.leaseToken = null;
+        this.leaseExpiresAt = null;
+        this.claimedBy = null;
         this.processedAt = null;
     }
 
@@ -218,6 +284,9 @@ public class Delivery {
         this.responseStatus = responseStatus;
         this.lastError = truncate(error, 2000);
         this.nextAttemptAt = null;
+        this.leaseToken = null;
+        this.leaseExpiresAt = null;
+        this.claimedBy = null;
         this.processedAt = now;
     }
 
@@ -235,5 +304,17 @@ public class Delivery {
 
     public Instant getLastAttemptAt() {
         return lastAttemptAt;
+    }
+
+    public UUID getLeaseToken() {
+        return leaseToken;
+    }
+
+    public Instant getLeaseExpiresAt() {
+        return leaseExpiresAt;
+    }
+
+    public String getClaimedBy() {
+        return claimedBy;
     }
 }
