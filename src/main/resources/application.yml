@@ -6,6 +6,10 @@ spring:
   profiles:
     default: dev
 
+  datasource:
+    hikari:
+      transaction-isolation: TRANSACTION_READ_COMMITTED
+
   jpa:
     open-in-view: false
     hibernate:

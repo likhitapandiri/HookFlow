@@ -153,26 +153,15 @@ public class WebhookEndpointService {
             UUID endpointId,
             String eventType
     ) {
-        WebhookEndpoint endpoint = getOwnedEndpoint(
-                tenantId,
-                endpointId
-        );
+        getOwnedEndpoint(tenantId, endpointId);
 
         String normalized = normalizeEventType(eventType);
 
-        if (subscriptionRepository.existsByEndpoint_IdAndEventType(
+        subscriptionRepository.insertIfAbsent(
+                UUID.randomUUID(),
                 endpointId,
-                normalized
-        )) {
-            return;
-        }
-
-        subscriptionRepository.save(
-                new EndpointSubscription(
-                        endpoint,
-                        normalized,
-                        timeService.now()
-                )
+                normalized,
+                timeService.now()
         );
     }
 

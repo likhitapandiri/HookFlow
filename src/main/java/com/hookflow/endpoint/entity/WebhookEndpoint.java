@@ -46,6 +46,10 @@ public class WebhookEndpoint {
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
+    @Version
+    @Column(name = "version", nullable = false)
+    private long version;
+
     protected WebhookEndpoint() {}
 
     public WebhookEndpoint(
@@ -130,5 +134,9 @@ public class WebhookEndpoint {
     ) {
         this.signingSecretEncrypted = encryptedSecret;
         this.updatedAt = now;
+    }
+
+    public long getVersion() {
+        return version;
     }
 }

@@ -5,9 +5,11 @@ import com.hookflow.delivery.entity.Delivery;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -56,5 +58,29 @@ public interface DeliveryRepository
             @Param("tenantId") UUID tenantId
     );
 
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+        UPDATE Delivery d
+        SET d.status = com.hookflow.delivery.entity.DeliveryStatus.PROCESSING,
+            d.claimedAt = :now,
+            d.claimedBy = :workerId,
+            d.leaseToken = :leaseToken,
+            d.leaseExpiresAt = :leaseExpiresAt,
+            d.nextAttemptAt = null,
+            d.lastError = null,
+            d.version = d.version + 1
+        WHERE d.id = :deliveryId
+          AND d.status = com.hookflow.delivery.entity.DeliveryStatus.PENDING
+          AND (d.nextAttemptAt IS NULL OR d.nextAttemptAt <= :now)
+          AND d.version = :expectedVersion
+        """)
+    int atomicClaimPendingDelivery(
+            @Param("deliveryId") UUID deliveryId,
+            @Param("expectedVersion") long expectedVersion,
+            @Param("leaseToken") UUID leaseToken,
+            @Param("workerId") String workerId,
+            @Param("now") Instant now,
+            @Param("leaseExpiresAt") Instant leaseExpiresAt
+    );
 
 }

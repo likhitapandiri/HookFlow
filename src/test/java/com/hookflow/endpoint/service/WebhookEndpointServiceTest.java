@@ -27,6 +27,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -136,5 +137,33 @@ class WebhookEndpointServiceTest {
 
         assertThat(rotated).isEqualTo("whsec_new_secret");
         assertThat(endpoint.getUpdatedAt()).isEqualTo(now.plusSeconds(60));
+    }
+
+    @Test
+    void addSubscriptionUsesAtomicInsertIfAbsent() {
+        UUID tenantId = UUID.randomUUID();
+        UUID endpointId = UUID.randomUUID();
+        Tenant tenant = new Tenant("Acme", now);
+        WebhookEndpoint endpoint = new WebhookEndpoint(
+                tenant,
+                "https://receiver.example.com/webhooks",
+                null,
+                5000,
+                "encrypted",
+                now
+        );
+
+        when(endpointRepository.findByIdAndTenant_Id(endpointId, tenantId))
+                .thenReturn(Optional.of(endpoint));
+        when(timeService.now()).thenReturn(now);
+
+        service.addSubscription(tenantId, endpointId, " Payment.Refunded ");
+
+        verify(subscriptionRepository).insertIfAbsent(
+                any(UUID.class),
+                eq(endpointId),
+                eq("payment.refunded"),
+                eq(now)
+        );
     }
 }

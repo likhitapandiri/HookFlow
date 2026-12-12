@@ -73,6 +73,10 @@ public class Delivery {
     @Column(name = "claimed_by", length = 100)
     private String claimedBy;
 
+    @Version
+    @Column(name = "version", nullable = false)
+    private long version;
+
     protected Delivery() {
         // Required by JPA
     }
@@ -171,17 +175,6 @@ public class Delivery {
         this.leaseToken = null;
         this.leaseExpiresAt = null;
         this.claimedBy = null;
-        this.processedAt = now;
-    }
-
-    public void markFailed(
-            Integer responseStatus,
-            String error,
-            Instant now
-    ) {
-        this.status = DeliveryStatus.FAILED;
-        this.responseStatus = responseStatus;
-        this.lastError = truncate(error, 2000);
         this.processedAt = now;
     }
 
@@ -316,5 +309,9 @@ public class Delivery {
 
     public String getClaimedBy() {
         return claimedBy;
+    }
+
+    public long getVersion() {
+        return version;
     }
 }

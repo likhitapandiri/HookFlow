@@ -1,0 +1,8 @@
+ALTER TABLE deliveries
+    ADD COLUMN version BIGINT NOT NULL DEFAULT 0;
+
+ALTER TABLE outbox_events
+    ADD COLUMN version BIGINT NOT NULL DEFAULT 0;
+
+ALTER TABLE webhook_endpoints
+    ADD COLUMN version BIGINT NOT NULL DEFAULT 0;

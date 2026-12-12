@@ -33,6 +33,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -312,5 +313,25 @@ class HookflowWebApiTest {
                 .andExpect(jsonPath("$[0].attemptNumber").value(1))
                 .andExpect(jsonPath("$[0].status").value("SUCCEEDED"))
                 .andExpect(jsonPath("$[0].responseStatus").value(200));
+    }
+
+    @Test
+    void returns409ConflictOnOptimisticLockingFailure() throws Exception {
+        UUID endpointId = UUID.randomUUID();
+        when(webhookEndpointService.update(eq(tenantId), eq(endpointId), any()))
+                .thenThrow(new OptimisticLockingFailureException("stale version"));
+
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .put("/api/v1/endpoints/{id}", endpointId)
+                        .header("X-API-Key", rawApiKey)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "url": "https://hooks.example.com/updated",
+                                  "description": "Updated",
+                                  "timeoutMs": 5000
+                                }
+                                """))
+                .andExpect(status().isConflict());
     }
 }
