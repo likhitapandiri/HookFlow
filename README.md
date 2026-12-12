@@ -282,7 +282,7 @@ A mock webhook receiver will simulate:
 - [x] Phase 0 — System design and architecture.
 - [x] Phase 1 — Foundation and tenant management.
 - [x] Phase 2 — Event publishing and basic delivery.
-- [ ] Phase 3 — Transactional outbox and Kafka.
+- [x] Phase 3 — Transactional outbox and Kafka.
 - [ ] Phase 4 — Idempotency and duplicate protection.
 - [ ] Phase 5 — Retry, dead-letter and replay.
 - [ ] Phase 6 — Security and observability.
