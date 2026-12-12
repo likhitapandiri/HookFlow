@@ -110,9 +110,29 @@ class EndToEndWebhookDeliveryIntegrationTest {
 
             String eventId = objectMapper.readTree(publishResponse.body()).get("eventId").asString();
 
-            // 4. Trigger worker delivery and await mock receiver
-            deliveryWorker.processPendingDeliveries();
-            assertThat(receiver.awaitRequests(1, Duration.ofSeconds(5))).isTrue();
+            HttpResponse<String> initialDeliveriesResponse = httpClient.send(
+                    HttpRequest.newBuilder()
+                            .uri(URI.create(url("/api/v1/events/" + eventId + "/deliveries")))
+                            .header("X-API-Key", apiKeyA)
+                            .GET()
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString()
+            );
+            assertThat(initialDeliveriesResponse.statusCode()).isEqualTo(200);
+            JsonNode initialDeliveries = objectMapper.readTree(initialDeliveriesResponse.body());
+            assertThat(initialDeliveries).hasSize(1);
+            String deliveryId = initialDeliveries.get(0).get("deliveryId").asString();
+            UUID deliveryUuid = UUID.fromString(deliveryId);
+            assertThat(outboxEventRepository.findByDeliveryIdOrderByCreatedAtAsc(deliveryUuid))
+                    .hasSize(1)
+                    .allMatch(o -> o.getStatus() == OutboxStatus.PENDING);
+
+            // 4. Publish outbox to Kafka; DeliveryKafkaConsumer claims and delivers to MockWebhookReceiver
+            outboxPublisher.publishPendingEvents();
+            assertThat(outboxEventRepository.findByDeliveryIdOrderByCreatedAtAsc(deliveryUuid))
+                    .hasSize(1)
+                    .allMatch(o -> o.getStatus() == OutboxStatus.PUBLISHED);
+            assertThat(receiver.awaitRequests(1, Duration.ofSeconds(10))).isTrue();
 
             // 5. Verify delivery status and attempt history via API as Tenant A
             HttpResponse<String> deliveriesResponse = httpClient.send(
@@ -128,16 +148,6 @@ class EndToEndWebhookDeliveryIntegrationTest {
             assertThat(deliveries).hasSize(1);
             assertThat(deliveries.get(0).get("status").asString()).isEqualTo(DeliveryStatus.DELIVERED.name());
 
-            String deliveryId = deliveries.get(0).get("deliveryId").asString();
-            UUID deliveryUuid = UUID.fromString(deliveryId);
-            assertThat(outboxEventRepository.findByDeliveryIdOrderByCreatedAtAsc(deliveryUuid))
-                    .hasSize(1)
-                    .allMatch(o -> o.getStatus() == OutboxStatus.PENDING);
-
-            outboxPublisher.publishPendingEvents();
-            assertThat(outboxEventRepository.findByDeliveryIdOrderByCreatedAtAsc(deliveryUuid))
-                    .hasSize(1)
-                    .allMatch(o -> o.getStatus() == OutboxStatus.PUBLISHED);
             HttpResponse<String> attemptsResponse = httpClient.send(
                     HttpRequest.newBuilder()
                             .uri(URI.create(url("/api/v1/deliveries/" + deliveryId + "/attempts")))

@@ -2,13 +2,15 @@ package com.hookflow.outbox.service;
 
 import com.hookflow.outbox.dto.ClaimedOutboxEvent;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 /**
- * Module 3.2 placeholder transport before Spring Kafka is introduced in Module 3.4.
+ * Fallback transport used only when {@code hookflow.kafka.enabled=false}.
  */
 @Slf4j
 @Component
+@ConditionalOnProperty(name = "hookflow.kafka.enabled", havingValue = "false")
 public class LoggingOutboxMessageTransport implements OutboxMessageTransport {
 
     @Override

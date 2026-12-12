@@ -53,3 +53,18 @@ hookflow:
       lease-duration: 30s
       base-retry-delay-seconds: 5
       max-retry-delay-seconds: 300
+  kafka:
+    enabled: ${KAFKA_ENABLED:true}
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    consumer-group: ${KAFKA_CONSUMER_GROUP:hookflow-delivery-workers}
+    topics:
+      delivery-ready: ${KAFKA_TOPIC_DELIVERY_READY:hookflow.delivery.ready}
+    delivery-ready-partitions: ${KAFKA_DELIVERY_READY_PARTITIONS:3}
+    delivery-ready-replication-factor: ${KAFKA_DELIVERY_READY_REPLICATION_FACTOR:1}
+    max-poll-records: ${KAFKA_MAX_POLL_RECORDS:10}
+    max-poll-interval-ms: ${KAFKA_MAX_POLL_INTERVAL_MS:300000}
+    consumer-concurrency: ${KAFKA_CONSUMER_CONCURRENCY:3}
+    send-timeout-seconds: ${KAFKA_SEND_TIMEOUT_SECONDS:5}
+    consumer-retry-backoff-ms: ${KAFKA_CONSUMER_RETRY_BACKOFF_MS:1000}
+    consumer-max-retries: ${KAFKA_CONSUMER_MAX_RETRIES:2}
+    message-key-strategy: DELIVERY_ID

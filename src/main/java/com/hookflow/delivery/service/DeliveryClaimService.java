@@ -12,6 +12,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 @Service
@@ -91,16 +92,120 @@ public class DeliveryClaimService {
 
         // Step 5: Return detached data, not JPA entities.
         return deliveries.stream()
-                .map(delivery -> new ClaimedDelivery(
-                        delivery.getId(),
-                        delivery.getEvent().getId(),
-                        delivery.getEvent().getEventType(),
-                        delivery.getEvent().getPayload().deepCopy(),
-                        delivery.getEvent().getCreatedAt(),
-                        delivery.getEndpoint().getId(),
-                        delivery.getEndpoint().getUrl(),
-                        delivery.getEndpoint().getTimeoutMs()
-                ))
+                .map(this::toClaimedDelivery)
                 .toList();
+    }
+
+    @Transactional
+    public List<ClaimedDelivery> claimDueRetries(int batchSize) {
+        if (batchSize <= 0) {
+            throw new IllegalArgumentException(
+                    "Batch size must be greater than zero"
+            );
+        }
+
+        Instant now = timeService.now();
+
+        List<?> rows = entityManager.createNativeQuery("""
+                SELECT id
+                FROM deliveries
+                WHERE status = 'PENDING'
+                  AND next_attempt_at IS NOT NULL
+                  AND next_attempt_at <= :now
+                ORDER BY next_attempt_at ASC, created_at ASC, id ASC
+                LIMIT :batchSize
+                FOR UPDATE SKIP LOCKED
+                """)
+                .setParameter("batchSize", batchSize)
+                .setParameter("now", now)
+                .getResultList();
+
+        List<UUID> deliveryIds = rows.stream()
+                .map(UUID.class::cast)
+                .toList();
+
+        if (deliveryIds.isEmpty()) {
+            return List.of();
+        }
+
+        List<Delivery> deliveries = entityManager.createQuery("""
+                SELECT d
+                FROM Delivery d
+                JOIN FETCH d.event
+                JOIN FETCH d.endpoint
+                WHERE d.id IN :ids
+                ORDER BY d.nextAttemptAt ASC, d.createdAt ASC, d.id ASC
+                """, Delivery.class)
+                .setParameter("ids", deliveryIds)
+                .getResultList();
+
+        Instant claimedAt = timeService.now();
+        deliveries.forEach(delivery -> delivery.markProcessing(claimedAt));
+        entityManager.flush();
+
+        return deliveries.stream()
+                .map(this::toClaimedDelivery)
+                .toList();
+    }
+
+    @Transactional
+    public Optional<ClaimedDelivery> claimPendingDeliveryById(UUID deliveryId) {
+        if (deliveryId == null) {
+            throw new IllegalArgumentException("Delivery ID is required");
+        }
+
+        Instant now = timeService.now();
+
+        List<?> rows = entityManager.createNativeQuery("""
+                SELECT id
+                FROM deliveries
+                WHERE id = :deliveryId
+                  AND status = 'PENDING'
+                  AND (
+                      next_attempt_at IS NULL
+                      OR next_attempt_at <= :now
+                  )
+                FOR UPDATE SKIP LOCKED
+                """)
+                .setParameter("deliveryId", deliveryId)
+                .setParameter("now", now)
+                .getResultList();
+
+        if (rows.isEmpty()) {
+            return Optional.empty();
+        }
+
+        List<Delivery> deliveries = entityManager.createQuery("""
+                SELECT d
+                FROM Delivery d
+                JOIN FETCH d.event
+                JOIN FETCH d.endpoint
+                WHERE d.id = :deliveryId
+                """, Delivery.class)
+                .setParameter("deliveryId", deliveryId)
+                .getResultList();
+
+        if (deliveries.isEmpty()) {
+            return Optional.empty();
+        }
+
+        Delivery delivery = deliveries.get(0);
+        delivery.markProcessing(timeService.now());
+        entityManager.flush();
+
+        return Optional.of(toClaimedDelivery(delivery));
+    }
+
+    private ClaimedDelivery toClaimedDelivery(Delivery delivery) {
+        return new ClaimedDelivery(
+                delivery.getId(),
+                delivery.getEvent().getId(),
+                delivery.getEvent().getEventType(),
+                delivery.getEvent().getPayload().deepCopy(),
+                delivery.getEvent().getCreatedAt(),
+                delivery.getEndpoint().getId(),
+                delivery.getEndpoint().getUrl(),
+                delivery.getEndpoint().getTimeoutMs()
+        );
     }
 }
