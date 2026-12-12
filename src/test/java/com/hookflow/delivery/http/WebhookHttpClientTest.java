@@ -54,9 +54,10 @@ class WebhookHttpClientTest {
         try (MockWebhookReceiver receiver = new MockWebhookReceiver()) {
             receiver.enqueueStatus(200, "{\"received\":true}");
             Event event = sampleEvent();
+            UUID deliveryId = UUID.randomUUID();
             WebhookEndpoint endpoint = endpointFor(receiver.webhookUrl("/payments"), 2000);
 
-            WebhookHttpResult result = webhookHttpClient.send(event, endpoint);
+            WebhookHttpResult result = webhookHttpClient.send(event, endpoint, deliveryId, 2);
 
             assertThat(result.isSuccessful()).isTrue();
             assertThat(result.statusCode()).isEqualTo(200);
@@ -68,6 +69,8 @@ class WebhookHttpClientTest {
             assertThat(recorded.path()).isEqualTo("/payments");
             assertThat(recorded.firstHeader("X-HookFlow-Event-Id")).isEqualTo(event.getId().toString());
             assertThat(recorded.firstHeader("X-HookFlow-Event-Type")).isEqualTo("payment.success");
+            assertThat(recorded.firstHeader("X-HookFlow-Delivery-Id")).isEqualTo(deliveryId.toString());
+            assertThat(recorded.firstHeader("X-HookFlow-Attempt")).isEqualTo("2");
 
             JsonNode parsedBody = objectMapper.readTree(recorded.body());
             assertThat(parsedBody.get("eventId").asString()).isEqualTo(event.getId().toString());

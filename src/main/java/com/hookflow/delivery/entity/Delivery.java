@@ -98,12 +98,25 @@ public class Delivery {
         claimWithLease(UUID.randomUUID(), "local-worker", now, now.plusSeconds(45));
     }
 
+    public boolean isTerminal() {
+        return status == DeliveryStatus.DELIVERED || status == DeliveryStatus.FAILED;
+    }
+
+    private void ensureNotTerminal() {
+        if (isTerminal()) {
+            throw new IllegalStateException(
+                    "Terminal delivery state " + status + " cannot be modified or reset"
+            );
+        }
+    }
+
     public void claimWithLease(
             UUID leaseToken,
             String workerId,
             Instant now,
             Instant leaseExpiresAt
     ) {
+        ensureNotTerminal();
         if (status != DeliveryStatus.PENDING) {
             throw new IllegalStateException(
                     "Only pending deliveries can be processed"
@@ -136,6 +149,7 @@ public class Delivery {
             Instant nextAttemptAt,
             String error
     ) {
+        ensureNotTerminal();
         if (status != DeliveryStatus.PROCESSING) {
             throw new IllegalStateException(
                     "Only PROCESSING deliveries can recover from an expired lease"
@@ -162,6 +176,7 @@ public class Delivery {
             Integer responseStatus,
             Instant now
     ) {
+        ensureNotTerminal();
         if (status != DeliveryStatus.PROCESSING) {
             throw new IllegalStateException(
                     "Delivery must be PROCESSING before marking it delivered"
@@ -223,6 +238,7 @@ public class Delivery {
     }
 
     public int beginAttempt(Instant now) {
+        ensureNotTerminal();
         if (status != DeliveryStatus.PROCESSING) {
             throw new IllegalStateException(
                     "Delivery must be PROCESSING before an attempt starts"
@@ -246,6 +262,7 @@ public class Delivery {
             String error,
             Instant nextAttemptAt
     ) {
+        ensureNotTerminal();
         if (status != DeliveryStatus.PROCESSING) {
             throw new IllegalStateException(
                     "Delivery must be PROCESSING before scheduling a retry"
@@ -267,6 +284,7 @@ public class Delivery {
             String error,
             Instant now
     ) {
+        ensureNotTerminal();
         if (status != DeliveryStatus.PROCESSING) {
             throw new IllegalStateException(
                     "Delivery must be PROCESSING before marking it failed"

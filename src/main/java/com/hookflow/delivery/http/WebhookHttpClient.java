@@ -17,6 +17,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.UUID;
 
 @Component
 @RequiredArgsConstructor
@@ -31,6 +32,15 @@ public class WebhookHttpClient {
             Event event,
             WebhookEndpoint endpoint
     ) throws IOException, InterruptedException {
+        return send(event, endpoint, null, 1);
+    }
+
+    public WebhookHttpResult send(
+            Event event,
+            WebhookEndpoint endpoint,
+            UUID deliveryId,
+            int attemptNumber
+    ) throws IOException, InterruptedException {
 
         WebhookRequestBody body = new WebhookRequestBody(
                 event.getId().toString(),
@@ -41,7 +51,7 @@ public class WebhookHttpClient {
 
         String jsonBody = objectMapper.writeValueAsString(body);
 
-        HttpRequest request = HttpRequest.newBuilder()
+        HttpRequest.Builder requestBuilder = HttpRequest.newBuilder()
                 .uri(URI.create(endpoint.getUrl()))
                 .timeout(Duration.ofMillis(endpoint.getTimeoutMs()))
                 .header("Content-Type", "application/json")
@@ -54,6 +64,16 @@ public class WebhookHttpClient {
                         "X-HookFlow-Event-Type",
                         event.getEventType()
                 )
+                .header(
+                        "X-HookFlow-Attempt",
+                        String.valueOf(attemptNumber)
+                );
+
+        if (deliveryId != null) {
+            requestBuilder.header("X-HookFlow-Delivery-Id", deliveryId.toString());
+        }
+
+        HttpRequest request = requestBuilder
                 .POST(HttpRequest.BodyPublishers.ofString(jsonBody))
                 .build();
 

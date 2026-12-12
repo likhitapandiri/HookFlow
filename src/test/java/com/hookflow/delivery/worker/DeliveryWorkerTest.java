@@ -96,7 +96,7 @@ class DeliveryWorkerTest {
         when(deliveryClaimService.claimPendingDeliveries(10)).thenReturn(List.of(claimed));
         when(deliveryExecutionService.loadClaimedDelivery(deliveryId, leaseToken)).thenReturn(delivery);
         when(deliveryAttemptService.startAttempt(deliveryId, leaseToken)).thenReturn(new AttemptContext(attemptId, 1));
-        when(webhookHttpClient.send(delivery.getEvent(), delivery.getEndpoint()))
+        when(webhookHttpClient.send(delivery.getEvent(), delivery.getEndpoint(), deliveryId, 1))
                 .thenReturn(new WebhookHttpResult(200, "{\"ok\":true}"));
 
         worker.processPendingDeliveries();
@@ -115,7 +115,7 @@ class DeliveryWorkerTest {
         when(deliveryClaimService.claimPendingDeliveries(10)).thenReturn(List.of(claimed));
         when(deliveryExecutionService.loadClaimedDelivery(deliveryId, leaseToken)).thenReturn(delivery);
         when(deliveryAttemptService.startAttempt(deliveryId, leaseToken)).thenReturn(new AttemptContext(attemptId, 1));
-        when(webhookHttpClient.send(delivery.getEvent(), delivery.getEndpoint()))
+        when(webhookHttpClient.send(delivery.getEvent(), delivery.getEndpoint(), deliveryId, 1))
                 .thenThrow(new IOException("connection reset"));
 
         worker.processPendingDeliveries();
@@ -141,7 +141,7 @@ class DeliveryWorkerTest {
         when(deliveryClaimService.claimPendingDeliveries(10)).thenReturn(List.of(claimed));
         when(deliveryExecutionService.loadClaimedDelivery(deliveryId, leaseToken)).thenReturn(delivery);
         when(deliveryAttemptService.startAttempt(deliveryId, leaseToken)).thenReturn(new AttemptContext(attemptId, 1));
-        when(webhookHttpClient.send(delivery.getEvent(), delivery.getEndpoint()))
+        when(webhookHttpClient.send(delivery.getEvent(), delivery.getEndpoint(), deliveryId, 1))
                 .thenThrow(new IllegalArgumentException("Invalid URI"));
 
         worker.processPendingDeliveries();

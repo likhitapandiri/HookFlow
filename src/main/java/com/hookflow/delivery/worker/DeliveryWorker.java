@@ -104,7 +104,9 @@ public class DeliveryWorker {
             try {
                 result = webhookHttpClient.send(
                         delivery.getEvent(),
-                        delivery.getEndpoint()
+                        delivery.getEndpoint(),
+                        delivery.getId(),
+                        attempt.attemptNumber()
                 );
             } catch (InterruptedException exception) {
                 deliveryAttemptService.markFailed(
