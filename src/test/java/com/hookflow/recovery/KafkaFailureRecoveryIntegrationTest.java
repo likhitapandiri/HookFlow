@@ -7,6 +7,7 @@ import com.hookflow.messaging.config.HookflowKafkaProperties;
 import com.hookflow.messaging.config.KafkaConfiguration;
 import com.hookflow.messaging.config.MessagingConfiguration;
 import com.hookflow.messaging.consumer.DeliveryKafkaConsumer;
+import com.hookflow.messaging.consumer.ProcessedMessageService;
 import com.hookflow.messaging.dto.DeliveryReadyMessage;
 import com.hookflow.messaging.producer.KafkaOutboxMessageTransport;
 import com.hookflow.outbox.dto.ClaimedOutboxEvent;
@@ -77,6 +78,9 @@ class KafkaFailureRecoveryIntegrationTest {
 
     @MockitoBean
     private DeliveryWorker deliveryWorker;
+
+    @MockitoBean
+    private ProcessedMessageService processedMessageService;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
 

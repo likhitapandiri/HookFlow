@@ -7,6 +7,7 @@ import com.hookflow.messaging.config.HookflowKafkaProperties;
 import com.hookflow.messaging.config.KafkaConfiguration;
 import com.hookflow.messaging.config.MessagingConfiguration;
 import com.hookflow.messaging.consumer.DeliveryKafkaConsumer;
+import com.hookflow.messaging.consumer.ProcessedMessageService;
 import com.hookflow.messaging.dto.DeliveryReadyMessage;
 import com.hookflow.messaging.producer.KafkaOutboxMessageTransport;
 import com.hookflow.outbox.dto.ClaimedOutboxEvent;
@@ -77,6 +78,9 @@ class KafkaProducerConsumerIntegrationTest {
     @MockitoBean
     private DeliveryWorker deliveryWorker;
 
+    @MockitoBean
+    private ProcessedMessageService processedMessageService;
+
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     @Test
@@ -122,12 +126,18 @@ class KafkaProducerConsumerIntegrationTest {
                 1
         );
 
-        // Publish twice to verify duplicate Kafka message safety
+        // Publish twice to verify duplicate Kafka message safety:
+        // 1st message processes and marks messageId processed; 2nd is skipped before DB claim
+        when(processedMessageService.isAlreadyProcessed(outboxId))
+                .thenReturn(false)
+                .thenReturn(true);
         producerTransport.publish(outboxEvent);
         producerTransport.publish(outboxEvent);
 
         assertThat(processedLatch.await(10, TimeUnit.SECONDS)).isTrue();
-        verify(deliveryClaimService, timeout(5000).times(2)).claimPendingDeliveryById(deliveryId);
+        verify(processedMessageService, timeout(5000).times(1))
+                .markProcessed(any(), any(), any(), any(), any(), any());
+        verify(deliveryClaimService, timeout(5000).times(1)).claimPendingDeliveryById(deliveryId);
         verify(deliveryWorker, timeout(5000).times(1)).processDelivery(any());
     }
 }

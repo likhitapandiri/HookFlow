@@ -19,7 +19,9 @@ import com.hookflow.delivery.worker.DeliveryWorker;
 import com.hookflow.endpoint.entity.WebhookEndpoint;
 import com.hookflow.event.entity.Event;
 import com.hookflow.event.entity.EventStatus;
+import com.hookflow.messaging.config.HookflowKafkaProperties;
 import com.hookflow.messaging.consumer.DeliveryKafkaConsumer;
+import com.hookflow.messaging.consumer.ProcessedMessageService;
 import com.hookflow.messaging.dto.DeliveryReadyMessage;
 import com.hookflow.outbox.dto.ClaimedOutboxEvent;
 import com.hookflow.outbox.entity.OutboxEvent;
@@ -203,10 +205,15 @@ class FailureRecoverySimulationTest {
                     10,
                     true
             );
-            DeliveryKafkaConsumer consumer = new DeliveryKafkaConsumer(deliveryClaimService, worker);
+            DeliveryKafkaConsumer consumer = new DeliveryKafkaConsumer(
+                    deliveryClaimService,
+                    worker,
+                    mock(ProcessedMessageService.class),
+                    defaultKafkaProps()
+            );
             Acknowledgment ack = mock(Acknowledgment.class);
 
-            consumer.consume(brokerQueue.get(0), ack);
+            consumer.consume(brokerQueue.get(0), "hookflow.delivery.ready", 0, 1L, ack);
 
             assertThat(delivery.getStatus()).isEqualTo(DeliveryStatus.DELIVERED);
             assertThat(receiver.recordedRequests()).hasSize(1);
@@ -261,11 +268,16 @@ class FailureRecoverySimulationTest {
                     10,
                     true
             );
-            DeliveryKafkaConsumer consumer = new DeliveryKafkaConsumer(claimService, worker);
+            DeliveryKafkaConsumer consumer = new DeliveryKafkaConsumer(
+                    claimService,
+                    worker,
+                    mock(ProcessedMessageService.class),
+                    defaultKafkaProps()
+            );
             Acknowledgment ack = mock(Acknowledgment.class);
 
-            consumer.consume(msg1, ack);
-            consumer.consume(msg2, ack);
+            consumer.consume(msg1, "hookflow.delivery.ready", 0, 1L, ack);
+            consumer.consume(msg2, "hookflow.delivery.ready", 0, 2L, ack);
 
             assertThat(delivery.getStatus()).isEqualTo(DeliveryStatus.DELIVERED);
             assertThat(receiver.recordedRequests()).hasSize(1);
@@ -294,11 +306,16 @@ class FailureRecoverySimulationTest {
         when(claimService.claimPendingDeliveryById(deliveryId)).thenReturn(Optional.of(claimed));
         when(worker.processDelivery(claimed)).thenThrow(new IllegalStateException("Consumer crashed mid-processing"));
 
-        DeliveryKafkaConsumer consumer = new DeliveryKafkaConsumer(claimService, worker);
+        DeliveryKafkaConsumer consumer = new DeliveryKafkaConsumer(
+                claimService,
+                worker,
+                mock(ProcessedMessageService.class),
+                defaultKafkaProps()
+        );
         DeliveryReadyMessage message = new DeliveryReadyMessage(
                 UUID.randomUUID(), deliveryId, claimed.eventId(), UUID.randomUUID(), "payment.success");
 
-        assertThatThrownBy(() -> consumer.consume(message, ack))
+        assertThatThrownBy(() -> consumer.consume(message, "hookflow.delivery.ready", 0, 3L, ack))
                 .isInstanceOf(IllegalStateException.class);
 
         verify(ack, times(0)).acknowledge();
@@ -389,6 +406,24 @@ class FailureRecoverySimulationTest {
             assertThat(attempt2Ref.get().getStatus()).isEqualTo(DeliveryAttemptStatus.SUCCEEDED);
             assertThat(receiver.recordedRequests()).hasSize(1);
         }
+    }
+
+    private HookflowKafkaProperties defaultKafkaProps() {
+        return new HookflowKafkaProperties(
+                true,
+                "localhost:9092",
+                "hookflow-delivery-workers",
+                new HookflowKafkaProperties.Topics("hookflow.delivery.ready"),
+                3,
+                (short) 1,
+                10,
+                300000,
+                3,
+                5,
+                1000L,
+                2L,
+                HookflowKafkaProperties.MessageKeyStrategy.DELIVERY_ID
+        );
     }
 
     private Delivery sampleDelivery(String url, Instant createdAt) {
