@@ -159,6 +159,34 @@ class DeliveryWorkerTest {
     }
 
     @Test
+    void forwardsRetryAfterHeaderOnHttp429() throws Exception {
+        UUID deliveryId = UUID.randomUUID();
+        UUID attemptId = UUID.randomUUID();
+        UUID leaseToken = UUID.randomUUID();
+        Delivery delivery = sampleDelivery(deliveryId);
+        ClaimedDelivery claimed = claimedFor(delivery, leaseToken);
+
+        when(deliveryClaimService.claimPendingDeliveries(10)).thenReturn(List.of(claimed));
+        when(deliveryExecutionService.loadClaimedDelivery(deliveryId, leaseToken)).thenReturn(delivery);
+        when(deliveryAttemptService.startAttempt(deliveryId, leaseToken)).thenReturn(new AttemptContext(attemptId, 1));
+        when(webhookHttpClient.send(delivery.getEvent(), delivery.getEndpoint(), deliveryId, 1))
+                .thenReturn(new WebhookHttpResult(429, "rate limited", "45"));
+
+        worker.processPendingDeliveries();
+
+        verify(deliveryAttemptService).markFailed(
+                deliveryId,
+                attemptId,
+                leaseToken,
+                429,
+                "rate limited",
+                "Transient HTTP 429",
+                true,
+                "45"
+        );
+    }
+
+    @Test
     void skipsExecutionGracefullyWhenLeaseIsStale() {
         UUID deliveryId = UUID.randomUUID();
         UUID leaseToken = UUID.randomUUID();

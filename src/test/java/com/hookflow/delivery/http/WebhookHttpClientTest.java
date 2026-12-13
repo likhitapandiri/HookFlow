@@ -134,6 +134,26 @@ class WebhookHttpClientTest {
     }
 
     @Test
+    void capturesRetryAfterHeaderWhenPresent() throws Exception {
+        try (MockWebhookReceiver receiver = new MockWebhookReceiver()) {
+            receiver.enqueueResponse(
+                    429,
+                    "rate limited",
+                    java.util.Map.of("Retry-After", "45"),
+                    Duration.ZERO
+            );
+
+            WebhookHttpResult result = webhookHttpClient.send(
+                    sampleEvent(),
+                    endpointFor(receiver.webhookUrl(), 2000)
+            );
+
+            assertThat(result.statusCode()).isEqualTo(429);
+            assertThat(result.retryAfterHeader()).isEqualTo("45");
+        }
+    }
+
+    @Test
     void truncatesResponseBodyToMax4000Bytes() throws Exception {
         try (MockWebhookReceiver receiver = new MockWebhookReceiver()) {
             receiver.enqueueStatus(502, "A".repeat(6000));

@@ -94,9 +94,12 @@ public class DeliveryWorker {
                     "${hookflow.delivery.worker.fixed-delay:1000}"
     )
     public void processPendingDeliveries() {
-        List<ClaimedDelivery> deliveries = kafkaEnabled
-                ? deliveryClaimService.claimDueRetries(batchSize)
-                : deliveryClaimService.claimPendingDeliveries(batchSize);
+        if (kafkaEnabled) {
+            return;
+        }
+
+        List<ClaimedDelivery> deliveries =
+                deliveryClaimService.claimPendingDeliveries(batchSize);
 
         for (ClaimedDelivery claimedDelivery : deliveries) {
             boolean shouldContinue = processDelivery(claimedDelivery);
@@ -175,7 +178,8 @@ public class DeliveryWorker {
                         result.statusCode(),
                         result.responseBody(),
                         classification.reason(),
-                        classification.retryable()
+                        classification.retryable(),
+                        result.retryAfterHeader()
                 );
             }
 

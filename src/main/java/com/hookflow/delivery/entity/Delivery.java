@@ -87,10 +87,24 @@ public class Delivery {
             WebhookEndpoint endpoint,
             Instant createdAt
     ) {
+        this(id, event, endpoint, 5, createdAt);
+    }
+
+    public Delivery(
+            UUID id,
+            Event event,
+            WebhookEndpoint endpoint,
+            int maxAttempts,
+            Instant createdAt
+    ) {
+        if (maxAttempts <= 0) {
+            throw new IllegalArgumentException("maxAttempts must be greater than zero");
+        }
         this.id = id;
         this.event = event;
         this.endpoint = endpoint;
         this.status = DeliveryStatus.PENDING;
+        this.maxAttempts = maxAttempts;
         this.createdAt = createdAt;
     }
 

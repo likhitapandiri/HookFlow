@@ -122,4 +122,54 @@ class DeliveryCreationServiceTest {
         verify(deliveryRepository, never()).saveAll(org.mockito.ArgumentMatchers.any());
         verify(deliveryDispatchPort, never()).dispatch(org.mockito.ArgumentMatchers.any());
     }
+
+    @Test
+    void appliesConfiguredMaxAttemptsToCreatedDeliveries() {
+        Instant now = Instant.parse("2026-12-13T10:00:00Z");
+        UUID tenantId = UUID.randomUUID();
+        Tenant tenant = new Tenant("Acme", now);
+        WebhookEndpoint endpoint = new WebhookEndpoint(tenant, "https://a.example.com", null, 5000, "e1", now);
+        Event event = new Event(
+                UUID.randomUUID(),
+                tenantId,
+                "payment.success",
+                objectMapper.createObjectNode().put("amount", 100),
+                EventStatus.ACCEPTED,
+                now
+        );
+
+        var customProps = new com.hookflow.delivery.retry.RetryProperties(
+                3,
+                java.time.Duration.ofSeconds(5),
+                2.0,
+                java.time.Duration.ofSeconds(60),
+                0.2,
+                true,
+                java.time.Duration.ofSeconds(60),
+                java.time.Duration.ofSeconds(1),
+                10
+        );
+        DeliveryCreationService configuredService = new DeliveryCreationService(
+                subscriptionMatchingService,
+                deliveryRepository,
+                deliveryDispatchPort,
+                timeService,
+                customProps
+        );
+
+        when(subscriptionMatchingService.findMatchingEndpoints(tenantId, "payment.success"))
+                .thenReturn(List.of(endpoint));
+        when(timeService.now()).thenReturn(now);
+        when(deliveryRepository.saveAll(org.mockito.ArgumentMatchers.anyList()))
+                .thenAnswer(inv -> inv.getArgument(0));
+
+        configuredService.createDeliveries(event);
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<Delivery>> captor = ArgumentCaptor.forClass(List.class);
+        verify(deliveryRepository).saveAll(captor.capture());
+        assertThat(captor.getValue())
+                .hasSize(1)
+                .allMatch(d -> d.getMaxAttempts() == 3);
+    }
 }

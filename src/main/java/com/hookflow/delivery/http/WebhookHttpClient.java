@@ -83,8 +83,9 @@ public class WebhookHttpClient {
         );
 
         String responseBody = readBoundedBody(response.body());
+        String retryAfterHeader = response.headers().firstValue("Retry-After").orElse(null);
 
-        return new WebhookHttpResult(response.statusCode(), responseBody);
+        return new WebhookHttpResult(response.statusCode(), responseBody, retryAfterHeader);
     }
 
     private String readBoundedBody(InputStream bodyStream) throws IOException {

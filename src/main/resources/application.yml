@@ -62,6 +62,16 @@ hookflow:
       treat-redirects-as-permanent: true
       treat-unknown-host-as-permanent: true
       treat-ssl-errors-as-permanent: true
+    retry:
+      max-attempts: 5
+      base-delay: 5s
+      multiplier: 2.0
+      max-delay: 3600s
+      jitter-factor: 0.2
+      respect-retry-after: true
+      max-retry-after: 3600s
+      scheduler-fixed-delay: 1000ms
+      scheduler-batch-size: 10
   outbox:
     publisher:
       fixed-delay: 1000

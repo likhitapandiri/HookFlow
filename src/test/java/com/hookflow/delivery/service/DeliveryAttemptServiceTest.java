@@ -162,4 +162,69 @@ class DeliveryAttemptServiceTest {
         assertThat(delivery.getNextAttemptAt()).isNull();
         assertThat(delivery.getLeaseToken()).isNull();
     }
+
+    @Test
+    void markFailedHonorsRetryAfterHeaderAndTransitionsToFailedWhenMaxAttemptsExhausted() {
+        Tenant tenant = new Tenant("Acme", now);
+        WebhookEndpoint endpoint = new WebhookEndpoint(tenant, "https://example.com", null, 5000, "enc", now);
+        Event event = new Event(
+                UUID.randomUUID(),
+                UUID.randomUUID(),
+                "payment.success",
+                objectMapper.createObjectNode().put("id", "PAY-1"),
+                EventStatus.ACCEPTED,
+                now
+        );
+        Delivery delivery = new Delivery(UUID.randomUUID(), event, endpoint, 2, now);
+        UUID lease1 = UUID.randomUUID();
+        delivery.claimWithLease(lease1, "worker-1", now, now.plusSeconds(45));
+        delivery.beginAttempt(now);
+        DeliveryAttempt attempt1 = new DeliveryAttempt(UUID.randomUUID(), delivery, 1, now);
+        Instant t1 = now.plusSeconds(1);
+
+        when(deliveryRepository.findByIdForUpdate(delivery.getId())).thenReturn(Optional.of(delivery));
+        when(attemptRepository.findById(attempt1.getId())).thenReturn(Optional.of(attempt1));
+        when(timeService.now()).thenReturn(t1);
+
+        service.markFailed(
+                delivery.getId(),
+                attempt1.getId(),
+                lease1,
+                429,
+                "too many requests",
+                "Transient HTTP 429",
+                true,
+                "30"
+        );
+
+        assertThat(delivery.getStatus()).isEqualTo(DeliveryStatus.PENDING);
+        assertThat(delivery.getNextAttemptAt()).isEqualTo(t1.plusSeconds(30));
+
+        // Attempt 2 exhausts maxAttempts (2) -> terminal FAILED with nextAttemptAt cleared
+        UUID lease2 = UUID.randomUUID();
+        Instant t2 = t1.plusSeconds(30);
+        delivery.claimWithLease(lease2, "worker-2", t2, t2.plusSeconds(45));
+        delivery.beginAttempt(t2);
+        DeliveryAttempt attempt2 = new DeliveryAttempt(UUID.randomUUID(), delivery, 2, t2);
+        Instant t3 = t2.plusSeconds(1);
+
+        when(attemptRepository.findById(attempt2.getId())).thenReturn(Optional.of(attempt2));
+        when(timeService.now()).thenReturn(t3);
+
+        service.markFailed(
+                delivery.getId(),
+                attempt2.getId(),
+                lease2,
+                503,
+                "still unavailable",
+                "Transient HTTP 503",
+                true,
+                "15"
+        );
+
+        assertThat(delivery.getStatus()).isEqualTo(DeliveryStatus.FAILED);
+        assertThat(delivery.getAttemptCount()).isEqualTo(2);
+        assertThat(delivery.getNextAttemptAt()).isNull();
+        assertThat(delivery.getProcessedAt()).isEqualTo(t3);
+    }
 }

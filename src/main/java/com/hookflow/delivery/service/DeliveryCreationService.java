@@ -6,12 +6,12 @@ import com.hookflow.delivery.dispatch.DeliveryDispatchPayload;
 import com.hookflow.delivery.dispatch.DeliveryDispatchPort;
 import com.hookflow.delivery.entity.Delivery;
 import com.hookflow.delivery.repository.DeliveryRepository;
+import com.hookflow.delivery.retry.RetryProperties;
 import com.hookflow.endpoint.entity.WebhookEndpoint;
 import com.hookflow.endpoint.service.SubscriptionMatchingService;
 import com.hookflow.event.entity.Event;
 
-import lombok.RequiredArgsConstructor;
-
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -19,13 +19,43 @@ import java.util.List;
 import java.util.UUID;
 
 @Service
-@RequiredArgsConstructor
 public class DeliveryCreationService {
 
     private final SubscriptionMatchingService subscriptionMatchingService;
     private final DeliveryRepository deliveryRepository;
     private final DeliveryDispatchPort deliveryDispatchPort;
     private final TimeService timeService;
+    private final RetryProperties retryProperties;
+
+    public DeliveryCreationService(
+            SubscriptionMatchingService subscriptionMatchingService,
+            DeliveryRepository deliveryRepository,
+            DeliveryDispatchPort deliveryDispatchPort,
+            TimeService timeService
+    ) {
+        this(
+                subscriptionMatchingService,
+                deliveryRepository,
+                deliveryDispatchPort,
+                timeService,
+                RetryProperties.defaults()
+        );
+    }
+
+    @Autowired
+    public DeliveryCreationService(
+            SubscriptionMatchingService subscriptionMatchingService,
+            DeliveryRepository deliveryRepository,
+            DeliveryDispatchPort deliveryDispatchPort,
+            TimeService timeService,
+            RetryProperties retryProperties
+    ) {
+        this.subscriptionMatchingService = subscriptionMatchingService;
+        this.deliveryRepository = deliveryRepository;
+        this.deliveryDispatchPort = deliveryDispatchPort;
+        this.timeService = timeService;
+        this.retryProperties = retryProperties == null ? RetryProperties.defaults() : retryProperties;
+    }
 
     @Transactional
     public int createDeliveries(Event event) {
@@ -47,12 +77,14 @@ public class DeliveryCreationService {
         }
 
         var now = timeService.now();
+        int maxAttempts = retryProperties.maxAttempts();
 
         List<Delivery> deliveries = endpoints.stream()
                 .map(endpoint -> new Delivery(
                         UUID.randomUUID(),
                         event,
                         endpoint,
+                        maxAttempts,
                         now
                 ))
                 .toList();

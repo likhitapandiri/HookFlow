@@ -109,6 +109,29 @@ public class DeliveryAttemptService {
             String errorMessage,
             boolean retryable
     ) {
+        markFailed(
+                deliveryId,
+                attemptId,
+                expectedLeaseToken,
+                responseStatus,
+                responseBody,
+                errorMessage,
+                retryable,
+                null
+        );
+    }
+
+    @Transactional
+    public void markFailed(
+            UUID deliveryId,
+            UUID attemptId,
+            UUID expectedLeaseToken,
+            Integer responseStatus,
+            String responseBody,
+            String errorMessage,
+            boolean retryable,
+            String retryAfterHeader
+    ) {
         Delivery delivery = getLockedDeliveryWithLease(deliveryId, expectedLeaseToken);
         DeliveryAttempt attempt = getAttempt(attemptId);
         validateAttempt(delivery, attempt);
@@ -127,7 +150,8 @@ public class DeliveryAttemptService {
         if (retryable && attemptsRemaining) {
             Instant nextAttemptAt = retryPolicy.calculateNextAttemptAt(
                     attempt.getAttemptNumber(),
-                    now
+                    now,
+                    retryAfterHeader
             );
 
             delivery.scheduleRetry(
