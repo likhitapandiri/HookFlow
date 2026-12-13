@@ -88,6 +88,27 @@ public class DeliveryAttemptService {
             String responseBody,
             String errorMessage
     ) {
+        markFailed(
+                deliveryId,
+                attemptId,
+                expectedLeaseToken,
+                responseStatus,
+                responseBody,
+                errorMessage,
+                retryPolicy.isRetryable(responseStatus)
+        );
+    }
+
+    @Transactional
+    public void markFailed(
+            UUID deliveryId,
+            UUID attemptId,
+            UUID expectedLeaseToken,
+            Integer responseStatus,
+            String responseBody,
+            String errorMessage,
+            boolean retryable
+    ) {
         Delivery delivery = getLockedDeliveryWithLease(deliveryId, expectedLeaseToken);
         DeliveryAttempt attempt = getAttempt(attemptId);
         validateAttempt(delivery, attempt);
@@ -101,7 +122,6 @@ public class DeliveryAttemptService {
                 now
         );
 
-        boolean retryable = retryPolicy.isRetryable(responseStatus);
         boolean attemptsRemaining = delivery.getAttemptCount() < delivery.getMaxAttempts();
 
         if (retryable && attemptsRemaining) {

@@ -1,5 +1,7 @@
 package com.hookflow.delivery.worker;
 
+import com.hookflow.delivery.classification.FailureClassification;
+import com.hookflow.delivery.classification.FailureClassifier;
 import com.hookflow.delivery.dto.AttemptContext;
 import com.hookflow.delivery.dto.ClaimedDelivery;
 import com.hookflow.delivery.entity.Delivery;
@@ -27,6 +29,7 @@ public class DeliveryWorker {
     private final DeliveryAttemptService deliveryAttemptService;
     private final DeliveryExecutionService deliveryExecutionService;
     private final WebhookHttpClient webhookHttpClient;
+    private final FailureClassifier failureClassifier;
 
     private final int batchSize;
     private final boolean kafkaEnabled;
@@ -48,12 +51,32 @@ public class DeliveryWorker {
         );
     }
 
+    public DeliveryWorker(
+            DeliveryClaimService deliveryClaimService,
+            DeliveryAttemptService deliveryAttemptService,
+            DeliveryExecutionService deliveryExecutionService,
+            WebhookHttpClient webhookHttpClient,
+            int batchSize,
+            boolean kafkaEnabled
+    ) {
+        this(
+                deliveryClaimService,
+                deliveryAttemptService,
+                deliveryExecutionService,
+                webhookHttpClient,
+                new FailureClassifier(),
+                batchSize,
+                kafkaEnabled
+        );
+    }
+
     @Autowired
     public DeliveryWorker(
             DeliveryClaimService deliveryClaimService,
             DeliveryAttemptService deliveryAttemptService,
             DeliveryExecutionService deliveryExecutionService,
             WebhookHttpClient webhookHttpClient,
+            FailureClassifier failureClassifier,
             @Value("${hookflow.delivery.worker.batch-size:10}") int batchSize,
             @Value("${hookflow.kafka.enabled:true}") boolean kafkaEnabled
     ) {
@@ -61,6 +84,7 @@ public class DeliveryWorker {
         this.deliveryAttemptService = deliveryAttemptService;
         this.deliveryExecutionService = deliveryExecutionService;
         this.webhookHttpClient = webhookHttpClient;
+        this.failureClassifier = failureClassifier;
         this.batchSize = batchSize;
         this.kafkaEnabled = kafkaEnabled;
     }
@@ -87,13 +111,11 @@ public class DeliveryWorker {
         UUID leaseToken = claimedDelivery.leaseToken();
 
         try {
-            // Load Delivery with Event and WebhookEndpoint and verify lease.
             Delivery delivery = deliveryExecutionService.loadClaimedDelivery(
                     deliveryId,
                     leaseToken
             );
 
-            // Create an attempt before making the HTTP request.
             AttemptContext attempt = deliveryAttemptService.startAttempt(
                     delivery.getId(),
                     leaseToken
@@ -115,24 +137,29 @@ public class DeliveryWorker {
                         leaseToken,
                         null,
                         null,
-                        "HTTP request interrupted"
+                        "HTTP request interrupted",
+                        true
                 );
                 Thread.currentThread().interrupt();
                 return false;
             } catch (IOException | RuntimeException exception) {
+                FailureClassification classification = failureClassifier.classifyException(exception);
                 deliveryAttemptService.markFailed(
                         delivery.getId(),
                         attempt.attemptId(),
                         leaseToken,
                         null,
                         null,
-                        "HTTP request failed: "
-                                + exception.getClass().getSimpleName()
+                        classification.reason(),
+                        classification.retryable()
                 );
                 return true;
             }
 
-            if (result.isSuccessful()) {
+            FailureClassification classification =
+                    failureClassifier.classifyHttpStatus(result.statusCode());
+
+            if (classification.isSuccess()) {
                 deliveryAttemptService.markSucceeded(
                         delivery.getId(),
                         attempt.attemptId(),
@@ -147,8 +174,8 @@ public class DeliveryWorker {
                         leaseToken,
                         result.statusCode(),
                         result.responseBody(),
-                        "Endpoint returned HTTP "
-                                + result.statusCode()
+                        classification.reason(),
+                        classification.retryable()
                 );
             }
 

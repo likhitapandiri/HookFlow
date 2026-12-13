@@ -1,6 +1,7 @@
-
 package com.hookflow.delivery.service;
 
+import com.hookflow.delivery.classification.FailureClassifier;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
@@ -11,16 +12,22 @@ public class DeliveryRetryPolicy {
     private static final long BASE_DELAY_SECONDS = 5;
     private static final long MAX_DELAY_SECONDS = 3600;
 
-    public boolean isRetryable(Integer responseStatus) {
+    private final FailureClassifier failureClassifier;
 
-        // No HTTP response: usually a connection or timeout failure.
+    public DeliveryRetryPolicy() {
+        this(new FailureClassifier());
+    }
+
+    @Autowired
+    public DeliveryRetryPolicy(FailureClassifier failureClassifier) {
+        this.failureClassifier = failureClassifier;
+    }
+
+    public boolean isRetryable(Integer responseStatus) {
         if (responseStatus == null) {
             return true;
         }
-
-        return responseStatus == 408
-                || responseStatus == 429
-                || responseStatus >= 500;
+        return failureClassifier.classifyHttpStatus(responseStatus).retryable();
     }
 
     public Instant calculateNextAttemptAt(

@@ -55,6 +55,13 @@ hookflow:
     recovery:
       fixed-delay: 5000
       batch-size: 25
+    classification:
+      retryable-status-codes: 408,425,429,500,502,503,504
+      permanent-status-codes: 400,401,403,404,405,410,422
+      retry-all-5xx: true
+      treat-redirects-as-permanent: true
+      treat-unknown-host-as-permanent: true
+      treat-ssl-errors-as-permanent: true
   outbox:
     publisher:
       fixed-delay: 1000

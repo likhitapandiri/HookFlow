@@ -126,12 +126,13 @@ class DeliveryWorkerTest {
                 leaseToken,
                 null,
                 null,
-                "HTTP request failed: IOException"
+                "Network failure: IOException",
+                true
         );
     }
 
     @Test
-    void recordsFailedAttemptOnUnexpectedRuntimeException() throws Exception {
+    void recordsPermanentFailureOnInvalidDestinationException() throws Exception {
         UUID deliveryId = UUID.randomUUID();
         UUID attemptId = UUID.randomUUID();
         UUID leaseToken = UUID.randomUUID();
@@ -152,7 +153,8 @@ class DeliveryWorkerTest {
                 leaseToken,
                 null,
                 null,
-                "HTTP request failed: IllegalArgumentException"
+                "Invalid destination URI: IllegalArgumentException",
+                false
         );
     }
 
